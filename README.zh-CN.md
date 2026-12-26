@@ -4,9 +4,9 @@
 
 基于 **Cloudflare Workers + D1 + R2（或 Durable Objects Blobs 免绑卡兜底）+ Workers Static Assets** 的轻量级类禅道在线项目管理软件，面向 50 人以内研发团队，开箱支持**中英双语（简体中文 / English）**与亮/暗色主题，零服务器运维。
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/hb-0/litelane)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/hb-0/Litelane)
 
-> 如将仓库推送到你自己的 GitHub 路径，请将上方一键部署按钮中的 `hb-0/litelane` 替换为你的仓库地址。
+> 如将仓库推送到你自己的 GitHub 路径，请将上方一键部署按钮中的 `hb-0/Litelane` 替换为你的仓库地址。
 
 ## 核心功能
 
@@ -52,7 +52,7 @@ npm test                 # 在真实 workerd 运行时同时测试 R2 与 DO Blo
 
 ### 方式一：一键部署（最快上手）
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/hb-0/litelane)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/hb-0/Litelane)
 
 > 点击按钮后，Cloudflare 会将仓库复制到你的 GitHub 账号下，自动创建 D1 数据库与 R2 存储桶，并执行 `npm run deploy`（自动构建前端、部署 Worker 并执行 D1 建表迁移）。
 

@@ -4,9 +4,9 @@ English | [简体中文](README.zh-CN.md)
 
 Lightweight ZenTao-inspired online project management app built on **Cloudflare Workers + D1 + R2 (or Durable Objects Blobs fallback) + Workers Static Assets**. Designed for R&D teams of up to ~50 members with **bilingual UI (English / 简体中文)**, Light/Dark themes, and zero server maintenance.
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/hb-0/litelane)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/hb-0/Litelane)
 
-> If your GitHub repository URL differs from `hb-0/litelane`, update the `url=` parameter in the deploy button above after pushing.
+> If your GitHub repository URL differs from `hb-0/Litelane`, update the `url=` parameter in the deploy button above after pushing.
 
 ## Core Features
 
@@ -52,7 +52,7 @@ Start the local dev server:
 
 ### Option 1: One-Click Deploy (Fastest)
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/hb-0/litelane)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/hb-0/Litelane)
 
 > Cloudflare clones the repository to your GitHub account, automatically provisions the D1 database and R2 bucket, and runs `npm run deploy` (which builds the frontend, deploys the Worker, and applies D1 migrations).
 
