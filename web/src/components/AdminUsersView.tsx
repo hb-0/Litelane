@@ -1,0 +1,241 @@
+import React, { useEffect, useState } from "react";
+import { apiFetch, formatBytes } from "../api";
+import { t, tDynamic } from "../i18n";
+import type { Lang, StorageInfo, SystemRole, User } from "../types";
+
+interface Props {
+  lang: Lang;
+  me: User;
+  onToast: (msg: string) => void;
+}
+
+export const AdminStorageView: React.FC<{ lang: Lang }> = ({ lang }) => {
+  const [storage, setStorage] = useState<StorageInfo | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    void apiFetch<StorageInfo>("/api/admin/storage")
+      .then(setStorage)
+      .catch((err: any) => setError(err?.message ?? "Failed to load"));
+  }, []);
+
+  const pct = storage && storage.max_storage_bytes > 0
+    ? Math.min(100, Math.round((storage.used_bytes / storage.max_storage_bytes) * 100))
+    : 0;
+
+  return (
+    <div>
+      {error && <div className="error-banner">{error}</div>}
+      {storage && (
+        <div className="panel">
+          <div className="panel-head">
+            <h2>{t(lang, "storageMode")}</h2>
+            <span className={`badge ${storage.backend === "r2" ? "badge-done" : "badge-review"}`}>
+              {storage.backend === "r2" ? t(lang, "storageR2") : t(lang, "storageDo")}
+            </span>
+          </div>
+          <div className="progress-bar">
+            <div className="progress-fill" style={{ width: `${pct}%` }} />
+          </div>
+          <div style={{ display: "flex", gap: 18, flexWrap: "wrap" }} className="muted">
+            <span>{t(lang, "storageUsed")}: {formatBytes(storage.used_bytes)} / {formatBytes(storage.max_storage_bytes)} ({pct}%)</span>
+            <span>{t(lang, "storageFiles")}: {storage.file_count}</span>
+            <span>{t(lang, "singleFileLimit")}: {formatBytes(storage.max_attachment_bytes)}</span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const AdminUsersView: React.FC<Props> = ({ lang, me, onToast }) => {
+  const [users, setUsers] = useState<User[]>([]);
+  const [showCreate, setShowCreate] = useState(false);
+  const [username, setUsername] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [role, setRole] = useState<SystemRole>("member");
+  const [error, setError] = useState("");
+
+  async function load() {
+    try {
+      const uRes = await apiFetch<{ users: User[] }>("/api/users");
+      setUsers(uRes.users);
+    } catch (err: any) {
+      setError(err?.message ?? "Failed to load");
+    }
+  }
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  async function createUser(e: React.FormEvent) {
+    e.preventDefault();
+    setError("");
+    try {
+      await apiFetch("/api/users", {
+        method: "POST",
+        body: { username, display_name: displayName, email, password, role },
+      });
+      setUsername("");
+      setDisplayName("");
+      setEmail("");
+      setPassword("");
+      setRole("member");
+      setShowCreate(false);
+      await load();
+    } catch (err: any) {
+      setError(err?.message ?? "Failed");
+    }
+  }
+
+  async function toggleDisable(u: User) {
+    setError("");
+    try {
+      await apiFetch(`/api/users/${u.id}`, { method: "PATCH", body: { disabled: !u.disabled_at } });
+      await load();
+    } catch (err: any) {
+      setError(err?.message ?? "Failed");
+    }
+  }
+
+  async function changeRole(u: User, nextRole: SystemRole) {
+    if (u.role === nextRole) return;
+    setError("");
+    try {
+      await apiFetch(`/api/users/${u.id}`, {
+        method: "PATCH",
+        body: { role: nextRole },
+      });
+      await load();
+    } catch (err: any) {
+      setError(err?.message ?? "Failed");
+    }
+  }
+
+  async function resetPassword(u: User) {
+    const pw = prompt(t(lang, "resetPasswordPrompt"));
+    if (!pw) return;
+    setError("");
+    try {
+      await apiFetch(`/api/users/${u.id}`, { method: "PATCH", body: { password: pw } });
+      onToast(t(lang, "passwordChanged"));
+    } catch (err: any) {
+      setError(err?.message ?? "Failed");
+    }
+  }
+
+  return (
+    <div>
+      {error && <div className="error-banner">{error}</div>}
+
+      <div className="panel">
+        <div className="panel-head">
+          <h2>{t(lang, "memberAdmin")} ({users.length})</h2>
+          <button className="btn btn-primary btn-sm" onClick={() => setShowCreate(true)}>
+            + {t(lang, "createUser")}
+          </button>
+        </div>
+
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>{t(lang, "username")}</th>
+                <th>{t(lang, "displayName")}</th>
+                <th>{t(lang, "email")}</th>
+                <th>{t(lang, "type")}</th>
+                <th>{t(lang, "status")}</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {users.map((u) => (
+                <tr key={u.id}>
+                  <td><strong>{u.username}</strong></td>
+                  <td>{u.display_name}</td>
+                  <td className="muted">{u.email || "—"}</td>
+                  <td>
+                    {u.id === me.id ? (
+                      <span className="badge badge-story">{tDynamic(lang, "role", u.role)}</span>
+                    ) : (
+                      <select
+                        className="select select-inline"
+                        value={u.role}
+                        onChange={(e) => void changeRole(u, e.target.value as SystemRole)}
+                      >
+                        <option value="member">{tDynamic(lang, "role", "member")}</option>
+                        <option value="project_admin">{tDynamic(lang, "role", "project_admin")}</option>
+                        <option value="admin">{tDynamic(lang, "role", "admin")}</option>
+                      </select>
+                    )}
+                  </td>
+                  <td>
+                    <span className={`badge ${u.disabled_at ? "badge-bug" : "badge-done"}`}>
+                      {u.disabled_at ? t(lang, "disabled") : t(lang, "enabled")}
+                    </span>
+                  </td>
+                  <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                    <button className="btn btn-xs" onClick={() => resetPassword(u)}>{t(lang, "resetPassword")}</button>{" "}
+                    {u.id !== me.id && (
+                      <button className="btn btn-xs btn-danger" onClick={() => toggleDisable(u)}>
+                        {u.disabled_at ? t(lang, "enable") : t(lang, "disable")}
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {showCreate && (
+        <div className="modal-overlay" onClick={() => setShowCreate(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h2>{t(lang, "createUser")}</h2>
+              <button className="btn btn-ghost btn-sm" onClick={() => setShowCreate(false)}>✕</button>
+            </div>
+            <form onSubmit={createUser}>
+              <div className="row-2">
+                <div className="field">
+                  <label>{t(lang, "username")} *</label>
+                  <input className="input" value={username} onChange={(e) => setUsername(e.target.value)} required autoFocus />
+                </div>
+                <div className="field">
+                  <label>{t(lang, "displayName")}</label>
+                  <input className="input" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+                </div>
+              </div>
+              <div className="row-2">
+                <div className="field">
+                  <label>{t(lang, "email")}</label>
+                  <input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+                </div>
+                <div className="field">
+                  <label>{t(lang, "type")}</label>
+                  <select className="select" value={role} onChange={(e) => setRole(e.target.value as SystemRole)}>
+                    <option value="member">{tDynamic(lang, "role", "member")}</option>
+                    <option value="project_admin">{tDynamic(lang, "role", "project_admin")}</option>
+                    <option value="admin">{tDynamic(lang, "role", "admin")}</option>
+                  </select>
+                </div>
+              </div>
+              <div className="field">
+                <label>{t(lang, "password")} *</label>
+                <input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={6} />
+              </div>
+              <div className="modal-foot">
+                <button type="button" className="btn" onClick={() => setShowCreate(false)}>{t(lang, "cancel")}</button>
+                <button type="submit" className="btn btn-primary">{t(lang, "create")}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

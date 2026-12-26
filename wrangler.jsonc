@@ -1,0 +1,43 @@
+// Litelane (R2 完整版：Cloudflare Workers + D1 + R2 + Static Assets)
+// 首次运行 `npm run deploy` 时 Wrangler 会自动创建 D1 数据库与 R2 存储桶并执行表迁移。
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "litelane",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "assets": {
+    "directory": "./web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Limiter"] }
+  ],
+  "triggers": { "crons": ["17 3 * * *"] },
+  "vars": {
+    "SIGNUP": "closed",
+    "MAX_STORAGE_BYTES": "9663676416",
+    "MAX_ATTACHMENT_BYTES": "26214400"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "litelane-db",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "ATTACHMENTS",
+      "bucket_name": "litelane-attachments"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "LIMITER", "class_name": "Limiter" }
+    ]
+  }
+}

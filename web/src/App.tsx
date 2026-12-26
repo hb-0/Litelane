@@ -1,0 +1,1289 @@
+import React, { useCallback, useEffect, useState } from "react";
+import { apiFetch, formatTime } from "./api";
+import { AdminStorageView, AdminUsersView } from "./components/AdminUsersView";
+import { BugStatsView } from "./components/BugStatsView";
+import { CreateItemModal } from "./components/CreateItemModal";
+import { GanttView } from "./components/GanttView";
+import { ItemDrawer } from "./components/ItemDrawer";
+import { KanbanView } from "./components/KanbanView";
+import { ProjectSettingsModal } from "./components/ProjectSettingsModal";
+import { SprintsView } from "./components/SprintsView";
+import { getInitialLang, persistLang, t, tDynamic } from "./i18n";
+import {
+  STATUSES_BY_KIND,
+  type DashboardData,
+  type ItemKind,
+  type Lang,
+  type ParentRef,
+  type Priority,
+  type ProjectMember,
+  type ProjectSummary,
+  type Sprint,
+  type SystemStatus,
+  type User,
+  type WorkItem,
+} from "./types";
+
+type NavPage =
+  | { type: "dashboard" }
+  | { type: "admin_users" }
+  | { type: "admin_storage" }
+  | { type: "project"; projectId: string };
+type ProjectTab = "stories" | "sprints" | "tasks" | "bugs" | "kanban";
+
+function statusBadgeClass(status: string): string {
+  if (status === "in_progress") return "badge-progress";
+  if (status === "in_review" || status === "resolved") return "badge-review";
+  if (status === "done" || status === "closed") return "badge-done";
+  return "badge-open";
+}
+
+function getInitialTheme(): "light" | "dark" {
+  try {
+    const saved = localStorage.getItem("litelane_theme");
+    if (saved === "light" || saved === "dark") return saved;
+  } catch {}
+  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+export const App: React.FC = () => {
+  const [lang, setLang] = useState<Lang>(() => {
+    const l = getInitialLang();
+    persistLang(l);
+    return l;
+  });
+  const [theme, setTheme] = useState<"light" | "dark">(() => {
+    const th = getInitialTheme();
+    document.documentElement.dataset.theme = th;
+    return th;
+  });
+
+  const [status, setStatus] = useState<SystemStatus | null>(null);
+  const [me, setMe] = useState<User | null>(null);
+  const [booting, setBooting] = useState(true);
+
+  // Auth form
+  const [authMode, setAuthMode] = useState<"login" | "register">("login");
+  const [authUser, setAuthUser] = useState("");
+  const [authName, setAuthName] = useState("");
+  const [authPass, setAuthPass] = useState("");
+  const [authError, setAuthError] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
+
+  // App state
+  const [page, setPage] = useState<NavPage>({ type: "dashboard" });
+  const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [dashboard, setDashboard] = useState<DashboardData | null>(null);
+  const [assignedKindTab, setAssignedKindTab] = useState<"all" | ItemKind>("all");
+  const [reportedKindTab, setReportedKindTab] = useState<"all" | ItemKind>("all");
+
+  // Project view state
+  const [tab, setTab] = useState<ProjectTab>("stories");
+  const [listViewMode, setListViewMode] = useState<"list" | "gantt">("list");
+  const [bugViewMode, setBugViewMode] = useState<"list" | "stats">("list");
+  const [statsRefreshKey, setStatsRefreshKey] = useState(0);
+  const [projectDetail, setProjectDetail] = useState<ProjectSummary | null>(null);
+  const [members, setMembers] = useState<ProjectMember[]>([]);
+  const [sprints, setSprints] = useState<Sprint[]>([]);
+  const [items, setItems] = useState<WorkItem[]>([]);
+
+  // Filters
+  const [searchQ, setSearchQ] = useState("");
+  const [statusFilter, setStatusFilter] = useState("open");
+  const [priorityFilter, setPriorityFilter] = useState("");
+  const [sprintFilter, setSprintFilter] = useState("");
+  const [assigneeFilter, setAssigneeFilter] = useState("");
+  const [reporterFilter, setReporterFilter] = useState("");
+
+  // Modals & Drawers
+  const [activeItemId, setActiveItemId] = useState<string | null>(null);
+  const [createModal, setCreateModal] = useState<{ kind: ItemKind; parent?: ParentRef | null } | null>(null);
+  const [showNewProject, setShowNewProject] = useState(false);
+  const [newProjKey, setNewProjKey] = useState("");
+  const [newProjName, setNewProjName] = useState("");
+  const [newProjDesc, setNewProjDesc] = useState("");
+  const [showProjectSettings, setShowProjectSettings] = useState(false);
+  const [showChangePassword, setShowChangePassword] = useState(false);
+  const [oldPw, setOldPw] = useState("");
+  const [newPw, setNewPw] = useState("");
+  const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+  const [toast, setToast] = useState("");
+  const [globalError, setGlobalError] = useState("");
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast((cur) => (cur === msg ? "" : cur)), 2600);
+  }, []);
+
+  function toggleLang() {
+    const next: Lang = lang === "zh" ? "en" : "zh";
+    setLang(next);
+    persistLang(next);
+  }
+
+  function toggleTheme() {
+    const next = theme === "light" ? "dark" : "light";
+    setTheme(next);
+    document.documentElement.dataset.theme = next;
+    try {
+      localStorage.setItem("litelane_theme", next);
+    } catch {}
+  }
+
+  // Boot: check system status & current session
+  useEffect(() => {
+    async function boot() {
+      try {
+        const st = await apiFetch<SystemStatus>("/api/status");
+        setStatus(st);
+        if (!st.initialized) setAuthMode("register");
+        try {
+          const meRes = await apiFetch<{ user: User }>("/api/auth/me");
+          setMe(meRes.user);
+        } catch {
+          setMe(null);
+        }
+      } catch (err: any) {
+        setAuthError(err?.message ?? "Failed to connect");
+      } finally {
+        setBooting(false);
+      }
+    }
+    void boot();
+  }, []);
+
+  const loadProjects = useCallback(async () => {
+    const res = await apiFetch<{ projects: ProjectSummary[] }>("/api/projects");
+    setProjects(res.projects);
+  }, []);
+
+  const loadDashboard = useCallback(async () => {
+    const [d] = await Promise.all([apiFetch<DashboardData>("/api/dashboard"), loadProjects()]);
+    setDashboard(d);
+  }, [loadProjects]);
+
+  const loadProjectContext = useCallback(async (projectId: string) => {
+    const [pRes, sRes] = await Promise.all([
+      apiFetch<{ project: ProjectSummary; members: ProjectMember[] }>(`/api/projects/${projectId}`),
+      apiFetch<{ sprints: Sprint[] }>(`/api/projects/${projectId}/sprints`),
+    ]);
+    setProjectDetail(pRes.project);
+    setMembers(pRes.members);
+    setSprints(sRes.sprints);
+  }, []);
+
+  const loadProjectItems = useCallback(
+    async (projectId: string, currentTab: ProjectTab) => {
+      if (currentTab === "sprints") return;
+      const params = new URLSearchParams();
+      if (currentTab === "stories") params.set("kind", "story");
+      else if (currentTab === "tasks") params.set("kind", "task");
+      else if (currentTab === "bugs") params.set("kind", "bug");
+
+      if (currentTab !== "kanban") {
+        if (statusFilter) params.set("status", statusFilter);
+        if (priorityFilter) params.set("priority", priorityFilter);
+        if (assigneeFilter) params.set("assignee_id", assigneeFilter);
+        if (reporterFilter) params.set("reporter_id", reporterFilter);
+        if (searchQ.trim()) params.set("q", searchQ.trim());
+      }
+      if (sprintFilter) params.set("sprint_id", sprintFilter);
+      params.set("limit", "200");
+
+      const res = await apiFetch<{ items: WorkItem[] }>(`/api/projects/${projectId}/items?${params.toString()}`);
+      setItems(res.items);
+    },
+    [statusFilter, priorityFilter, sprintFilter, assigneeFilter, reporterFilter, searchQ],
+  );
+
+  // Load data when logged in / navigation changes
+  useEffect(() => {
+    if (!me) return;
+    setGlobalError("");
+    if (page.type === "dashboard") {
+      void loadDashboard().catch((e) => setGlobalError(e.message));
+    } else if (page.type === "project") {
+      void Promise.all([loadProjects(), loadProjectContext(page.projectId)]).catch((e) => setGlobalError(e.message));
+    } else {
+      void loadProjects().catch((e) => setGlobalError(e.message));
+    }
+  }, [me, page, loadDashboard, loadProjects, loadProjectContext]);
+
+  useEffect(() => {
+    if (!me || page.type !== "project") return;
+    void loadProjectItems(page.projectId, tab).catch((e) => setGlobalError(e.message));
+  }, [me, page, tab, loadProjectItems]);
+
+  async function refreshCurrent() {
+    if (!me) return;
+    if (page.type === "dashboard") {
+      await loadDashboard();
+    } else if (page.type === "project") {
+      setStatsRefreshKey((k) => k + 1);
+      await Promise.all([
+        loadDashboard(),
+        loadProjectContext(page.projectId),
+        loadProjectItems(page.projectId, tab),
+      ]);
+    }
+  }
+
+  async function quickVerifyClose(it: WorkItem) {
+    setGlobalError("");
+    try {
+      await apiFetch(`/api/items/${it.id}`, { method: "PATCH", body: { status: "closed" } });
+      showToast(t(lang, "bugVerifiedToast"));
+      await refreshCurrent();
+    } catch (err: any) {
+      setGlobalError(err?.message ?? "Update failed");
+    }
+  }
+
+  async function submitAuth(e: React.FormEvent) {
+    e.preventDefault();
+    setAuthBusy(true);
+    setAuthError("");
+    try {
+      const endpoint = authMode === "register" ? "/api/auth/register" : "/api/auth/login";
+      const res = await apiFetch<{ user: User }>(endpoint, {
+        method: "POST",
+        body:
+          authMode === "register"
+            ? { username: authUser, password: authPass, display_name: authName }
+            : { username: authUser, password: authPass },
+      });
+      setMe(res.user);
+      setStatus((prev) => (prev ? { ...prev, initialized: true } : prev));
+      setAuthPass("");
+    } catch (err: any) {
+      setAuthError(err?.message ?? "Authentication failed");
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  async function handleLogout() {
+    await apiFetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+    setMe(null);
+    setPage({ type: "dashboard" });
+    setActiveItemId(null);
+  }
+
+  async function submitNewProject(e: React.FormEvent) {
+    e.preventDefault();
+    setGlobalError("");
+    try {
+      const res = await apiFetch<{ project: ProjectSummary }>("/api/projects", {
+        method: "POST",
+        body: { key: newProjKey.trim().toUpperCase(), name: newProjName.trim(), description: newProjDesc.trim() },
+      });
+      setNewProjKey("");
+      setNewProjName("");
+      setNewProjDesc("");
+      setShowNewProject(false);
+      await loadProjects();
+      setPage({ type: "project", projectId: res.project.id });
+      setTab("stories");
+    } catch (err: any) {
+      setGlobalError(err?.message ?? "Create failed");
+    }
+  }
+
+  async function submitPasswordChange(e: React.FormEvent) {
+    e.preventDefault();
+    setGlobalError("");
+    try {
+      await apiFetch("/api/auth/password", {
+        method: "POST",
+        body: { old_password: oldPw, new_password: newPw },
+      });
+      setOldPw("");
+      setNewPw("");
+      setShowChangePassword(false);
+      showToast(t(lang, "passwordChanged"));
+    } catch (err: any) {
+      setGlobalError(err?.message ?? "Failed");
+    }
+  }
+
+  async function openItemFromAnywhere(it: WorkItem) {
+    if (page.type !== "project" || page.projectId !== it.project_id) {
+      await loadProjectContext(it.project_id);
+    }
+    setActiveItemId(it.id);
+  }
+
+  if (booting) {
+    return <div className="auth-wrap muted">Loading Litelane...</div>;
+  }
+
+  if (!me) {
+    const isInit = status && !status.initialized;
+    const canSignup = isInit || status?.signup === "open";
+    return (
+      <div className="auth-wrap">
+        <div className="auth-card">
+          <div className="auth-top">
+            <div className="brand">
+              <span className="brand-dot">L</span>
+              <span>Litelane</span>
+            </div>
+            <div style={{ display: "flex", gap: 6 }}>
+              <button className="btn btn-xs" onClick={toggleLang}>{lang === "zh" ? "EN" : "中文"}</button>
+              <button className="btn btn-xs" onClick={toggleTheme}>
+                {theme === "light" ? t(lang, "themeDark") : t(lang, "themeLight")}
+              </button>
+            </div>
+          </div>
+
+          <h1 className="auth-title">
+            {isInit ? t(lang, "initAdminTitle") : authMode === "register" ? t(lang, "signUp") : t(lang, "signIn")}
+          </h1>
+          <p className="auth-sub">{isInit ? t(lang, "initAdminHint") : t(lang, "appTagline")}</p>
+
+          {authError && <div className="error-banner">{authError}</div>}
+
+          <form onSubmit={submitAuth}>
+            <div className="field">
+              <label>{t(lang, "username")}</label>
+              <input className="input" value={authUser} onChange={(e) => setAuthUser(e.target.value)} required autoFocus />
+            </div>
+            {(isInit || authMode === "register") && (
+              <div className="field">
+                <label>{t(lang, "displayName")}</label>
+                <input className="input" value={authName} onChange={(e) => setAuthName(e.target.value)} />
+              </div>
+            )}
+            <div className="field">
+              <label>{t(lang, "password")}</label>
+              <input
+                className="input"
+                type="password"
+                value={authPass}
+                onChange={(e) => setAuthPass(e.target.value)}
+                required
+                minLength={6}
+              />
+            </div>
+            <button type="submit" className="btn btn-primary" style={{ width: "100%", marginTop: 4 }} disabled={authBusy}>
+              {isInit ? t(lang, "createAdmin") : authMode === "register" ? t(lang, "signUp") : t(lang, "signIn")}
+            </button>
+          </form>
+
+          {!isInit && canSignup && (
+            <div style={{ marginTop: 14, textAlign: "center" }}>
+              <button
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  setAuthError("");
+                  setAuthMode((m) => (m === "login" ? "register" : "login"));
+                }}
+              >
+                {authMode === "login" ? t(lang, "switchToRegister") : t(lang, "switchToLogin")}
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const canCreateProject = me.role === "admin" || me.role === "project_admin";
+  const currentProject = page.type === "project" ? projectDetail : null;
+  const canEditProject = currentProject ? currentProject.my_role !== "viewer" || me.role === "admin" : false;
+  const canOwnerProject = currentProject ? currentProject.my_role === "owner" || me.role === "admin" : false;
+  const listKind: ItemKind | null = tab === "stories" ? "story" : tab === "tasks" ? "task" : tab === "bugs" ? "bug" : null;
+
+  return (
+    <div className="shell">
+      {/* Sidebar */}
+      <aside className="sidebar">
+        <div className="sidebar-head">
+          <div className="brand">
+            <span className="brand-dot">L</span>
+            <span>Litelane</span>
+          </div>
+          {status && (
+            <span className="badge badge-muted" title={t(lang, "storageMode")}>
+              {status.storage_backend.toUpperCase()}
+            </span>
+          )}
+        </div>
+
+        <button
+          className={`nav-item ${page.type === "dashboard" ? "active" : ""}`}
+          onClick={() => setPage({ type: "dashboard" })}
+        >
+          <span>{t(lang, "dashboard")}</span>
+          {(dashboard?.counts.pending_verify_bugs ?? 0) > 0 && (
+            <span className="nav-badge-warn" title={t(lang, "myPendingVerifyBugs")}>
+              {dashboard!.counts.pending_verify_bugs}
+            </span>
+          )}
+        </button>
+
+        {me.role === "admin" && (
+          <>
+            <button
+              className={`nav-item ${page.type === "admin_users" ? "active" : ""}`}
+              onClick={() => setPage({ type: "admin_users" })}
+            >
+              <span>{t(lang, "memberAdmin")}</span>
+            </button>
+            <button
+              className={`nav-item ${page.type === "admin_storage" ? "active" : ""}`}
+              onClick={() => setPage({ type: "admin_storage" })}
+            >
+              <span>{t(lang, "storageAdmin")}</span>
+            </button>
+          </>
+        )}
+
+        <div className="nav-section">
+          <span>{t(lang, "projects")}</span>
+          {canCreateProject && <button className="btn btn-xs" onClick={() => setShowNewProject(true)}>+</button>}
+        </div>
+
+        {projects.map((p) => (
+          <button
+            key={p.id}
+            className={`nav-item ${page.type === "project" && page.projectId === p.id ? "active" : ""}`}
+            onClick={() => {
+              setPage({ type: "project", projectId: p.id });
+              setSprintFilter("");
+              setStatusFilter("open");
+              setPriorityFilter("");
+              setAssigneeFilter("");
+              setReporterFilter("");
+              setSearchQ("");
+            }}
+          >
+            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.name}</span>
+            <span className="nav-key">{p.key}</span>
+          </button>
+        ))}
+
+        <div className="sidebar-foot">
+          <div className="sidebar-user">
+            <span style={{ fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {me.display_name || me.username}
+            </span>
+            <span className="badge badge-muted">{tDynamic(lang, "role", me.role)}</span>
+          </div>
+          <div className="sidebar-controls">
+            <button className="btn btn-xs" onClick={toggleLang}>{lang === "zh" ? "EN" : "中文"}</button>
+            <button className="btn btn-xs" onClick={toggleTheme}>
+              {theme === "light" ? t(lang, "themeDark") : t(lang, "themeLight")}
+            </button>
+            <button className="btn btn-xs" onClick={() => setShowChangePassword(true)}>{t(lang, "changePassword")}</button>
+            <button className="btn btn-xs btn-danger" onClick={handleLogout}>{t(lang, "signOut")}</button>
+          </div>
+        </div>
+      </aside>
+
+      {/* Main workspace */}
+      <main className="main">
+        {page.type === "dashboard" && (
+          <>
+            <div className="topbar">
+              <div className="topbar-title">
+                <h1>{t(lang, "dashboard")}</h1>
+              </div>
+              {canCreateProject && (
+                <button className="btn btn-primary btn-sm" onClick={() => setShowNewProject(true)}>
+                  + {t(lang, "newProject")}
+                </button>
+              )}
+            </div>
+            <div className="content">
+              {globalError && <div className="error-banner">{globalError}</div>}
+
+              {dashboard && (
+                <div className="stat-grid">
+                  <div
+                    className="stat-card"
+                    style={{ cursor: "pointer" }}
+                    onClick={() => {
+                      setAssignedKindTab("bug");
+                      document.getElementById("assigned-to-me-panel")?.scrollIntoView({ behavior: "smooth" });
+                    }}
+                  >
+                    <div className="stat-label">{t(lang, "myOpenBugs")}</div>
+                    <div className="stat-value" style={{ color: "var(--danger)" }}>{dashboard.counts.open_bugs}</div>
+                  </div>
+                  <div
+                    className="stat-card"
+                    style={dashboard.counts.pending_verify_bugs > 0 ? { borderColor: "var(--warn)", cursor: "pointer" } : undefined}
+                    onClick={() => {
+                      document.getElementById("pending-verify-panel")?.scrollIntoView({ behavior: "smooth" });
+                    }}
+                  >
+                    <div className="stat-label">{t(lang, "myPendingVerifyBugs")}</div>
+                    <div className="stat-value" style={{ color: "var(--warn)" }}>{dashboard.counts.pending_verify_bugs}</div>
+                  </div>
+                  <div
+                    className="stat-card"
+                    style={{ cursor: "pointer" }}
+                    onClick={() => {
+                      setAssignedKindTab("task");
+                      document.getElementById("assigned-to-me-panel")?.scrollIntoView({ behavior: "smooth" });
+                    }}
+                  >
+                    <div className="stat-label">{t(lang, "myOpenTasks")}</div>
+                    <div className="stat-value" style={{ color: "var(--primary)" }}>{dashboard.counts.open_tasks}</div>
+                  </div>
+                  <div
+                    className="stat-card"
+                    style={{ cursor: "pointer" }}
+                    onClick={() => {
+                      setAssignedKindTab("story");
+                      document.getElementById("assigned-to-me-panel")?.scrollIntoView({ behavior: "smooth" });
+                    }}
+                  >
+                    <div className="stat-label">{t(lang, "myOpenStories")}</div>
+                    <div className="stat-value" style={{ color: "var(--purple)" }}>{dashboard.counts.open_stories}</div>
+                  </div>
+                  <div
+                    className="stat-card"
+                    style={{ cursor: "pointer" }}
+                    onClick={() => {
+                      setAssignedKindTab("all");
+                      document.getElementById("assigned-to-me-panel")?.scrollIntoView({ behavior: "smooth" });
+                    }}
+                  >
+                    <div className="stat-label">{t(lang, "myTotalOpen")}</div>
+                    <div className="stat-value">{dashboard.counts.total_open}</div>
+                  </div>
+                </div>
+              )}
+
+              {/* Pending verification bugs for current user */}
+              {dashboard && dashboard.pending_verify_bugs.length > 0 && (
+                <div id="pending-verify-panel" className="panel panel-verify">
+                  <div className="panel-head">
+                    <h2 style={{ color: "var(--warn)" }}>
+                      {t(lang, "pendingVerifyList")} ({dashboard.pending_verify_bugs.length})
+                    </h2>
+                  </div>
+                  <div className="table-wrap">
+                    <table className="table">
+                      <thead>
+                        <tr>
+                          <th>#</th>
+                          <th>{t(lang, "title")}</th>
+                          <th>{t(lang, "resolution")}</th>
+                          <th>{t(lang, "reporter")}</th>
+                          <th>{t(lang, "updatedAt")}</th>
+                          <th>{t(lang, "actions")}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {dashboard.pending_verify_bugs.map((it) => (
+                          <tr key={it.id} className="clickable" onClick={() => void openItemFromAnywhere(it)}>
+                            <td className="item-code">{it.project_key}-{it.seq}</td>
+                            <td className="item-title-cell">{it.title}</td>
+                            <td>
+                              <span className="badge badge-review">
+                                {tDynamic(lang, "resolution", it.resolution ?? "fixed")}
+                              </span>
+                            </td>
+                            <td>{it.reporter_name || it.reporter_username}</td>
+                            <td className="muted">{formatTime(it.updated_at, lang)}</td>
+                            <td onClick={(e) => e.stopPropagation()} style={{ whiteSpace: "nowrap" }}>
+                              <div style={{ display: "flex", gap: 6 }}>
+                                <button className="btn btn-xs" onClick={() => void openItemFromAnywhere(it)}>
+                                  {t(lang, "goVerify")}
+                                </button>
+                                {((it.assignee_id ?? it.reporter_id) === me.id ||
+                                  me.role === "admin" ||
+                                  projects.find((p) => p.id === it.project_id)?.my_role === "owner") &&
+                                  (me.role === "admin" || projects.find((p) => p.id === it.project_id)?.my_role !== "viewer") && (
+                                  <button className="btn btn-xs btn-primary" onClick={() => void quickVerifyClose(it)}>
+                                    {t(lang, "verifyClose")}
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* Projects overview */}
+              <div className="panel">
+                <div className="panel-head">
+                  <h2>{t(lang, "projects")} ({projects.length})</h2>
+                </div>
+                {projects.length === 0 ? (
+                  <div className="muted">{canCreateProject ? t(lang, "noProjects") : t(lang, "noProjectsMember")}</div>
+                ) : (
+                  <div className="stat-grid" style={{ marginBottom: 0 }}>
+                    {projects.map((p) => (
+                      <div
+                        key={p.id}
+                        className="stat-card"
+                        style={{ cursor: "pointer" }}
+                        onClick={() => setPage({ type: "project", projectId: p.id })}
+                      >
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                          <strong>{p.name}</strong>
+                          <span className="nav-key">{p.key}</span>
+                        </div>
+                        <div className="muted" style={{ marginTop: 8, display: "flex", gap: 10, flexWrap: "wrap" }}>
+                          <span>{t(lang, "kind_story")}: {p.open_stories ?? 0}</span>
+                          <span>{t(lang, "kind_task")}: {p.open_tasks ?? 0}</span>
+                          <span>{t(lang, "kind_bug")}: {p.open_bugs ?? 0}</span>
+                        </div>
+                        {p.active_sprint_name && (
+                          <div className="muted" style={{ marginTop: 4 }}>{t(lang, "sprint")}: {p.active_sprint_name}</div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Assigned to me */}
+              {dashboard && (() => {
+                const allAssigned = dashboard.assigned_to_me;
+                const filteredAssigned =
+                  assignedKindTab === "all" ? allAssigned : allAssigned.filter((it) => it.kind === assignedKindTab);
+                const kindTabs: { key: "all" | ItemKind; label: string; count: number }[] = [
+                  { key: "all", label: t(lang, "all"), count: allAssigned.length },
+                  { key: "story", label: t(lang, "stories"), count: allAssigned.filter((x) => x.kind === "story").length },
+                  { key: "task", label: t(lang, "tasks"), count: allAssigned.filter((x) => x.kind === "task").length },
+                  { key: "bug", label: t(lang, "bugs"), count: allAssigned.filter((x) => x.kind === "bug").length },
+                ];
+                return (
+                  <div id="assigned-to-me-panel" className="panel">
+                    <div className="panel-head" style={{ flexWrap: "wrap" }}>
+                      <h2>{t(lang, "assignedToMe")} ({allAssigned.length})</h2>
+                      <div className="pill-tabs">
+                        {kindTabs.map((kt) => (
+                          <button
+                            key={kt.key}
+                            type="button"
+                            className={`pill-tab ${assignedKindTab === kt.key ? "active" : ""}`}
+                            onClick={() => setAssignedKindTab(kt.key)}
+                          >
+                            {kt.label} ({kt.count})
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    {filteredAssigned.length === 0 ? (
+                      <div className="muted">{t(lang, "noItems")}</div>
+                    ) : (
+                      <div className="table-wrap">
+                        <table className="table">
+                          <thead>
+                            <tr>
+                              <th>#</th>
+                              <th>{t(lang, "type")}</th>
+                              <th>{t(lang, "title")}</th>
+                              <th>{t(lang, "priority")}</th>
+                              <th>{t(lang, "status")}</th>
+                              <th>{t(lang, "updatedAt")}</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {filteredAssigned.map((it) => (
+                              <tr key={it.id} className="clickable" onClick={() => void openItemFromAnywhere(it)}>
+                                <td className="item-code">{it.project_key}-{it.seq}</td>
+                                <td><span className={`badge badge-${it.kind}`}>{tDynamic(lang, "kind", it.kind)}</span></td>
+                                <td className="item-title-cell">{it.title}</td>
+                                <td><span className={`badge badge-${it.priority}`}>{it.priority.toUpperCase()}</span></td>
+                                <td><span className={`badge ${statusBadgeClass(it.status)}`}>{tDynamic(lang, "status", it.status)}</span></td>
+                                <td className="muted">{formatTime(it.updated_at, lang)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Reported by me */}
+              {dashboard && dashboard.reported_by_me.length > 0 && (() => {
+                const allReported = dashboard.reported_by_me;
+                const filteredReported =
+                  reportedKindTab === "all" ? allReported : allReported.filter((it) => it.kind === reportedKindTab);
+                const kindTabs: { key: "all" | ItemKind; label: string; count: number }[] = [
+                  { key: "all", label: t(lang, "all"), count: allReported.length },
+                  { key: "story", label: t(lang, "stories"), count: allReported.filter((x) => x.kind === "story").length },
+                  { key: "task", label: t(lang, "tasks"), count: allReported.filter((x) => x.kind === "task").length },
+                  { key: "bug", label: t(lang, "bugs"), count: allReported.filter((x) => x.kind === "bug").length },
+                ];
+                return (
+                  <div className="panel">
+                    <div className="panel-head" style={{ flexWrap: "wrap" }}>
+                      <h2>{t(lang, "reportedByMe")} ({allReported.length})</h2>
+                      <div className="pill-tabs">
+                        {kindTabs.map((kt) => (
+                          <button
+                            key={kt.key}
+                            type="button"
+                            className={`pill-tab ${reportedKindTab === kt.key ? "active" : ""}`}
+                            onClick={() => setReportedKindTab(kt.key)}
+                          >
+                            {kt.label} ({kt.count})
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    {filteredReported.length === 0 ? (
+                      <div className="muted">{t(lang, "noItems")}</div>
+                    ) : (
+                      <div className="table-wrap">
+                        <table className="table">
+                          <thead>
+                            <tr>
+                              <th>#</th>
+                              <th>{t(lang, "type")}</th>
+                              <th>{t(lang, "title")}</th>
+                              <th>{t(lang, "status")}</th>
+                              <th>{t(lang, "assignee")}</th>
+                              <th>{t(lang, "updatedAt")}</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {filteredReported.map((it) => (
+                              <tr key={it.id} className="clickable" onClick={() => void openItemFromAnywhere(it)}>
+                                <td className="item-code">{it.project_key}-{it.seq}</td>
+                                <td><span className={`badge badge-${it.kind}`}>{tDynamic(lang, "kind", it.kind)}</span></td>
+                                <td className="item-title-cell">{it.title}</td>
+                                <td><span className={`badge ${statusBadgeClass(it.status)}`}>{tDynamic(lang, "status", it.status)}</span></td>
+                                <td>{it.assignee_name || it.assignee_username || <span className="muted">{t(lang, "unassigned")}</span>}</td>
+                                <td className="muted">{formatTime(it.updated_at, lang)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Recent activity */}
+              {dashboard && dashboard.recent_activities.length > 0 && (
+                <div className="panel">
+                  <div className="panel-head">
+                    <h2>{t(lang, "recentActivity")}</h2>
+                  </div>
+                  {dashboard.recent_activities.map((a) => (
+                    <div key={a.id} className="activity-row">
+                      <span>
+                        <strong>{a.actor_name || a.actor_username}</strong>{" "}
+                        {tDynamic(lang, "act", a.action)}{" "}
+                        {a.item_seq && (
+                          <span className="item-code">
+                            {a.project_key}-{a.item_seq} {a.item_title}
+                          </span>
+                        )}
+                      </span>
+                      <span className="muted">{formatTime(a.created_at, lang)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </>
+        )}
+
+        {page.type === "admin_users" && me.role === "admin" && (
+          <>
+            <div className="topbar">
+              <div className="topbar-title"><h1>{t(lang, "memberAdmin")}</h1></div>
+            </div>
+            <div className="content">
+              <AdminUsersView lang={lang} me={me} onToast={showToast} />
+            </div>
+          </>
+        )}
+
+        {page.type === "admin_storage" && me.role === "admin" && (
+          <>
+            <div className="topbar">
+              <div className="topbar-title"><h1>{t(lang, "storageAdmin")}</h1></div>
+            </div>
+            <div className="content">
+              <AdminStorageView lang={lang} />
+            </div>
+          </>
+        )}
+
+        {page.type === "project" && currentProject && (
+          <>
+            <div className="topbar">
+              <div className="topbar-title">
+                <span className="nav-key">{currentProject.key}</span>
+                <h1>{currentProject.name}</h1>
+                {currentProject.status === "archived" && (
+                  <span className="badge badge-muted">{t(lang, "archived")}</span>
+                )}
+              </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                {canOwnerProject && (
+                  <button className="btn btn-sm" onClick={() => setShowProjectSettings(true)}>
+                    {t(lang, "projectSettings")}
+                  </button>
+                )}
+                {canEditProject && (
+                  <button
+                    className="btn btn-primary btn-sm"
+                    onClick={() =>
+                      setCreateModal({
+                        kind: tab === "bugs" ? "bug" : tab === "tasks" ? "task" : "story",
+                      })
+                    }
+                  >
+                    + {tab === "bugs" ? t(lang, "newBug") : tab === "tasks" ? t(lang, "newTask") : tab === "stories" ? t(lang, "newStory") : t(lang, "newItem")}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="tabs">
+              {(["stories", "sprints", "tasks", "bugs", "kanban"] as ProjectTab[]).map((tb) => (
+                <button
+                  key={tb}
+                  className={`tab ${tab === tb ? "active" : ""}`}
+                  onClick={() => {
+                    setTab(tb);
+                    setReporterFilter("");
+                    if (tb !== "kanban" && tb !== "sprints") setStatusFilter("open");
+                  }}
+                >
+                  {t(lang, tb)}
+                </button>
+              ))}
+            </div>
+
+            <div className="content">
+              {globalError && <div className="error-banner">{globalError}</div>}
+
+              {tab === "sprints" && (
+                <SprintsView
+                  lang={lang}
+                  projectId={currentProject.id}
+                  sprints={sprints}
+                  canEdit={canEditProject}
+                  canOwner={canOwnerProject}
+                  onRefresh={() => void refreshCurrent()}
+                  onOpenBoard={(spId) => {
+                    setSprintFilter(spId);
+                    setTab("kanban");
+                  }}
+                />
+              )}
+
+              {tab === "kanban" && (
+                <KanbanView
+                  lang={lang}
+                  items={items}
+                  sprints={sprints}
+                  members={members}
+                  sprintFilter={sprintFilter}
+                  onSprintFilterChange={setSprintFilter}
+                  canEdit={canEditProject}
+                  onSelectItem={(id) => setActiveItemId(id)}
+                  onMoved={() => void refreshCurrent()}
+                  onError={setGlobalError}
+                />
+              )}
+
+              {listKind && (() => {
+                const bugQuickTab =
+                  listKind === "bug"
+                    ? statusFilter === "resolved" && assigneeFilter === me.id && !reporterFilter
+                      ? "verify"
+                      : statusFilter === "open" && assigneeFilter === me.id && !reporterFilter
+                        ? "assigned"
+                        : statusFilter === "" && !assigneeFilter && reporterFilter === me.id
+                          ? "reported"
+                          : statusFilter === "open" && !assigneeFilter && !reporterFilter
+                            ? "all"
+                            : null
+                    : null;
+
+                return (
+                <>
+                  {listKind === "bug" && (
+                    <div className="filter-bar" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+                      {bugViewMode === "list" ? (
+                        <div className="pill-tabs">
+                          <button
+                            type="button"
+                            className={`pill-tab ${bugQuickTab === "all" ? "active" : ""}`}
+                            onClick={() => {
+                              setStatusFilter("open");
+                              setAssigneeFilter("");
+                              setReporterFilter("");
+                            }}
+                          >
+                            {t(lang, "all")}
+                          </button>
+                          <button
+                            type="button"
+                            className={`pill-tab ${bugQuickTab === "assigned" ? "active" : ""}`}
+                            onClick={() => {
+                              setStatusFilter("open");
+                              setAssigneeFilter(me.id);
+                              setReporterFilter("");
+                            }}
+                          >
+                            {t(lang, "onlyAssignedToMe")}
+                          </button>
+                          <button
+                            type="button"
+                            className={`pill-tab ${bugQuickTab === "verify" ? "active" : ""}`}
+                            onClick={() => {
+                              setStatusFilter("resolved");
+                              setAssigneeFilter(me.id);
+                              setReporterFilter("");
+                            }}
+                          >
+                            {t(lang, "pendingMyVerify")}
+                          </button>
+                          <button
+                            type="button"
+                            className={`pill-tab ${bugQuickTab === "reported" ? "active" : ""}`}
+                            onClick={() => {
+                              setStatusFilter("");
+                              setAssigneeFilter("");
+                              setReporterFilter(me.id);
+                            }}
+                          >
+                            {t(lang, "onlyMyReported")}
+                          </button>
+                        </div>
+                      ) : (
+                        <select className="select select-inline" value={sprintFilter} onChange={(e) => setSprintFilter(e.target.value)}>
+                          <option value="">{t(lang, "allSprints")}</option>
+                          <option value="backlog">{t(lang, "backlog")}</option>
+                          {sprints.map((s) => (
+                            <option key={s.id} value={s.id}>{s.name}</option>
+                          ))}
+                        </select>
+                      )}
+                      <div className="pill-tabs">
+                        <button
+                          type="button"
+                          className={`pill-tab ${bugViewMode === "list" ? "active" : ""}`}
+                          onClick={() => setBugViewMode("list")}
+                        >
+                          {t(lang, "viewList")}
+                        </button>
+                        <button
+                          type="button"
+                          className={`pill-tab ${bugViewMode === "stats" ? "active" : ""}`}
+                          onClick={() => setBugViewMode("stats")}
+                        >
+                          {t(lang, "viewStats")}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {!(listKind === "bug" && bugViewMode === "stats") && (
+                    <div className="filter-bar">
+                      <input
+                        className="input filter-search"
+                        value={searchQ}
+                        onChange={(e) => setSearchQ(e.target.value)}
+                        placeholder={t(lang, "searchPlaceholder")}
+                      />
+                      <select className="select select-inline" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+                        <option value="">{t(lang, "allStatuses")}</option>
+                        <option value="open">{t(lang, "status_open")}</option>
+                        <option value="closed_all">{t(lang, "status_closed_all")}</option>
+                        {STATUSES_BY_KIND[listKind].map((st) => (
+                          <option key={st} value={st}>{tDynamic(lang, "status", st)}</option>
+                        ))}
+                      </select>
+                      <select className="select select-inline" value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)}>
+                        <option value="">{t(lang, "allPriorities")}</option>
+                        {(["p0", "p1", "p2", "p3"] as Priority[]).map((p) => (
+                          <option key={p} value={p}>{tDynamic(lang, "priority", p)}</option>
+                        ))}
+                      </select>
+                      <select className="select select-inline" value={sprintFilter} onChange={(e) => setSprintFilter(e.target.value)}>
+                        <option value="">{t(lang, "allSprints")}</option>
+                        <option value="backlog">{t(lang, "backlog")}</option>
+                        {sprints.map((s) => (
+                          <option key={s.id} value={s.id}>{s.name}</option>
+                        ))}
+                      </select>
+                      <select className="select select-inline" value={assigneeFilter} onChange={(e) => setAssigneeFilter(e.target.value)}>
+                        <option value="">{t(lang, "allAssignees")}</option>
+                        <option value={me.id}>{t(lang, "onlyAssignedToMe")}</option>
+                        <option value="unassigned">{t(lang, "unassigned")}</option>
+                        {members
+                          .filter((m) => m.user_id !== me.id)
+                          .map((m) => (
+                            <option key={m.user_id} value={m.user_id}>{m.display_name || m.username}</option>
+                          ))}
+                      </select>
+                      <select className="select select-inline" value={reporterFilter} onChange={(e) => setReporterFilter(e.target.value)}>
+                        <option value="">{t(lang, "allReporters")}</option>
+                        <option value={me.id}>{t(lang, "onlyMyReported")}</option>
+                        {members
+                          .filter((m) => m.user_id !== me.id)
+                          .map((m) => (
+                            <option key={m.user_id} value={m.user_id}>{m.display_name || m.username}</option>
+                          ))}
+                      </select>
+                      {(listKind === "story" || listKind === "task") && (
+                        <div className="pill-tabs" style={{ marginLeft: "auto" }}>
+                          <button
+                            type="button"
+                            className={`pill-tab ${listViewMode === "list" ? "active" : ""}`}
+                            onClick={() => setListViewMode("list")}
+                          >
+                            {t(lang, "viewList")}
+                          </button>
+                          <button
+                            type="button"
+                            className={`pill-tab ${listViewMode === "gantt" ? "active" : ""}`}
+                            onClick={() => setListViewMode("gantt")}
+                          >
+                            {t(lang, "viewGantt")}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {listKind === "bug" && bugViewMode === "stats" ? (
+                    <BugStatsView
+                      lang={lang}
+                      projectId={currentProject.id}
+                      sprintFilter={sprintFilter}
+                      refreshKey={statsRefreshKey}
+                      onFilterByAssignee={(uid) => {
+                        setAssigneeFilter(uid);
+                        setReporterFilter("");
+                        setStatusFilter("open");
+                        setBugViewMode("list");
+                      }}
+                      onFilterByReporter={(uid) => {
+                        setReporterFilter(uid);
+                        setAssigneeFilter("");
+                        setStatusFilter("");
+                        setBugViewMode("list");
+                      }}
+                    />
+                  ) : (listKind === "story" || listKind === "task") && listViewMode === "gantt" ? (
+                    <GanttView
+                      lang={lang}
+                      items={items}
+                      sprints={sprints}
+                      sprintFilter={sprintFilter}
+                      canEdit={canEditProject}
+                      onSelectItem={(id) => setActiveItemId(id)}
+                      onUpdated={() => void refreshCurrent()}
+                      onError={setGlobalError}
+                      onToast={showToast}
+                    />
+                  ) : (
+                  <div className="table-wrap">
+                    <table className="table">
+                      <thead>
+                        <tr>
+                          <th>#</th>
+                          <th>{t(lang, "title")}</th>
+                          <th>{t(lang, "status")}</th>
+                          <th>{t(lang, "priority")}</th>
+                          {listKind === "bug" && <th>{t(lang, "severity")}</th>}
+                          <th>{t(lang, "assignee")}</th>
+                          {listKind === "bug" && <th>{t(lang, "reporter")}</th>}
+                          <th>{t(lang, "sprint")}</th>
+                          <th>{t(lang, "updatedAt")}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {items.length === 0 ? (
+                          <tr>
+                            <td colSpan={listKind === "bug" ? 9 : 7} className="muted" style={{ textAlign: "center", padding: 24 }}>
+                              {t(lang, "noItems")}
+                            </td>
+                          </tr>
+                        ) : (
+                          items.map((it) => (
+                            <tr key={it.id} className="clickable" onClick={() => setActiveItemId(it.id)}>
+                              <td className="item-code">{it.project_key}-{it.seq}</td>
+                              <td className="item-title-cell">
+                                {it.title}
+                                {it.child_count > 0 && <span className="muted"> ({it.child_count})</span>}
+                                {it.attachment_count > 0 && <span className="muted"> 📎{it.attachment_count}</span>}
+                                {it.comment_count > 0 && <span className="muted"> 💬{it.comment_count}</span>}
+                              </td>
+                              <td>
+                                <span className={`badge ${statusBadgeClass(it.status)}`}>{tDynamic(lang, "status", it.status)}</span>
+                                {listKind === "bug" && it.status === "resolved" && it.resolution && (
+                                  <span className="muted" style={{ marginLeft: 5 }}>
+                                    {tDynamic(lang, "resolution", it.resolution)}
+                                  </span>
+                                )}
+                              </td>
+                              <td><span className={`badge badge-${it.priority}`}>{it.priority.toUpperCase()}</span></td>
+                              {listKind === "bug" && (
+                                <td className="muted">{tDynamic(lang, "severity", it.severity)}</td>
+                              )}
+                              <td>{it.assignee_name || it.assignee_username || <span className="muted">{t(lang, "unassigned")}</span>}</td>
+                              {listKind === "bug" && (
+                                <td className="muted">{it.reporter_name || it.reporter_username}</td>
+                              )}
+                              <td className="muted">{it.sprint_name || t(lang, "backlog")}</td>
+                              <td className="muted">{formatTime(it.updated_at, lang)}</td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                  )}
+                </>
+                );
+              })()}
+            </div>
+          </>
+        )}
+      </main>
+
+      {/* Modals & Drawers */}
+      {activeItemId && projectDetail && (
+        <ItemDrawer
+          lang={lang}
+          itemId={activeItemId}
+          me={me}
+          projectRole={projectDetail.my_role}
+          members={members}
+          sprints={sprints}
+          onClose={() => setActiveItemId(null)}
+          onChanged={() => void refreshCurrent()}
+          onOpenItem={(id) => setActiveItemId(id)}
+          onCreateChild={(kind, parent) => setCreateModal({ kind, parent })}
+          onLightbox={(src) => setLightboxSrc(src)}
+          onToast={showToast}
+        />
+      )}
+
+      {createModal && projectDetail && (
+        <CreateItemModal
+          lang={lang}
+          projectId={projectDetail.id}
+          initialKind={createModal.kind}
+          initialParent={createModal.parent}
+          initialSprintId={sprintFilter && sprintFilter !== "backlog" ? sprintFilter : null}
+          members={members}
+          sprints={sprints}
+          onClose={() => setCreateModal(null)}
+          onCreated={() => {
+            setCreateModal(null);
+            void refreshCurrent();
+          }}
+        />
+      )}
+
+      {showProjectSettings && currentProject && (
+        <ProjectSettingsModal
+          lang={lang}
+          project={currentProject}
+          members={members}
+          onClose={() => setShowProjectSettings(false)}
+          onUpdated={() => void refreshCurrent()}
+          onDeleted={() => {
+            setShowProjectSettings(false);
+            setActiveItemId(null);
+            setCreateModal(null);
+            setProjectDetail(null);
+            setMembers([]);
+            setSprints([]);
+            setItems([]);
+            setPage({ type: "dashboard" });
+            showToast(t(lang, "projectDeleted"));
+          }}
+        />
+      )}
+
+      {showNewProject && canCreateProject && (
+        <div className="modal-overlay" onClick={() => setShowNewProject(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h2>{t(lang, "newProject")}</h2>
+              <button className="btn btn-ghost btn-sm" onClick={() => setShowNewProject(false)}>✕</button>
+            </div>
+            <form onSubmit={submitNewProject}>
+              <div className="row-2">
+                <div className="field">
+                  <label>{t(lang, "projectName")} *</label>
+                  <input className="input" value={newProjName} onChange={(e) => setNewProjName(e.target.value)} required autoFocus />
+                </div>
+                <div className="field">
+                  <label>{t(lang, "projectKey")} *</label>
+                  <input
+                    className="input"
+                    value={newProjKey}
+                    onChange={(e) => setNewProjKey(e.target.value.toUpperCase())}
+                    placeholder="APP"
+                    maxLength={12}
+                    required
+                  />
+                  <span className="field-hint">{t(lang, "projectKeyHint")}</span>
+                </div>
+              </div>
+              <div className="field">
+                <label>{t(lang, "description")}</label>
+                <textarea className="textarea" value={newProjDesc} onChange={(e) => setNewProjDesc(e.target.value)} />
+              </div>
+              <div className="modal-foot">
+                <button type="button" className="btn" onClick={() => setShowNewProject(false)}>{t(lang, "cancel")}</button>
+                <button type="submit" className="btn btn-primary">{t(lang, "create")}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {showChangePassword && (
+        <div className="modal-overlay" onClick={() => setShowChangePassword(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h2>{t(lang, "changePassword")}</h2>
+              <button className="btn btn-ghost btn-sm" onClick={() => setShowChangePassword(false)}>✕</button>
+            </div>
+            <form onSubmit={submitPasswordChange}>
+              <div className="field">
+                <label>{t(lang, "oldPassword")}</label>
+                <input className="input" type="password" value={oldPw} onChange={(e) => setOldPw(e.target.value)} required />
+              </div>
+              <div className="field">
+                <label>{t(lang, "newPassword")}</label>
+                <input className="input" type="password" value={newPw} onChange={(e) => setNewPw(e.target.value)} required minLength={6} />
+              </div>
+              <div className="modal-foot">
+                <button type="button" className="btn" onClick={() => setShowChangePassword(false)}>{t(lang, "cancel")}</button>
+                <button type="submit" className="btn btn-primary">{t(lang, "save")}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {lightboxSrc && (
+        <div className="lightbox" onClick={() => setLightboxSrc(null)}>
+          <img src={lightboxSrc} alt="preview" />
+        </div>
+      )}
+
+      {toast && <div className="toast">{toast}</div>}
+    </div>
+  );
+};

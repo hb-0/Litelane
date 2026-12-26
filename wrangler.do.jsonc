@@ -1,0 +1,38 @@
+// Litelane (免绑卡纯免费版：用 Durable Objects Blobs SQLite 替代 R2 存储附件)
+// 适用于未开通 R2 的 Cloudflare 账号，默认附件总配额 4 GiB（低于 5 GiB 免费 DO SQLite 上限）。
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "litelane-do",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "assets": {
+    "directory": "./web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Limiter", "Blobs"] }
+  ],
+  "triggers": { "crons": ["17 3 * * *"] },
+  "vars": {
+    "SIGNUP": "closed",
+    "MAX_STORAGE_BYTES": "4294967296",
+    "MAX_ATTACHMENT_BYTES": "10485760"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "litelane-db",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "LIMITER", "class_name": "Limiter" },
+      { "name": "BLOBS", "class_name": "Blobs" }
+    ]
+  }
+}

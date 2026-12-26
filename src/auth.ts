@@ -1,0 +1,428 @@
+// Authentication, session cookies/tokens, and system user administration.
+
+import type { Env } from "./env";
+import { storageBackend } from "./blobs";
+import { fail, hashPassword, json, newId, now, readJson, sha256hex, verifyPassword } from "./http";
+import { clientIp, limitAuth } from "./limiter";
+
+export const SESSION_COOKIE = "litelane_session";
+const SESSION_TTL_MS = 30 * 24 * 3_600_000; // 30 days
+const LAST_SEEN_STEP_MS = 3_600_000;
+const DUMMY_HASH =
+  "pbkdf2$100000$00000000000000000000000000000000$0000000000000000000000000000000000000000000000000000000000000000";
+
+export type SystemRole = "admin" | "project_admin" | "member";
+export const SYSTEM_ROLES: readonly SystemRole[] = ["admin", "project_admin", "member"];
+
+export function isSystemRole(v: unknown): v is SystemRole {
+  return typeof v === "string" && (SYSTEM_ROLES as readonly string[]).includes(v);
+}
+
+export interface PublicUser {
+  id: string;
+  username: string;
+  display_name: string;
+  email: string;
+  role: SystemRole;
+  disabled_at: number | null;
+  created_at: number;
+}
+
+export interface Who {
+  user: string;
+  username: string;
+  display_name: string;
+  role: SystemRole;
+  session: string;
+}
+
+interface UserRow extends PublicUser {
+  password_hash: string;
+}
+
+export function maxStorageBytes(env: Env): number {
+  const n = Number(env.MAX_STORAGE_BYTES);
+  if (Number.isSafeInteger(n) && n > 0) return n;
+  return storageBackend(env) === "r2" ? 9_663_676_416 : 4_294_967_296;
+}
+
+export function maxAttachmentBytes(env: Env): number {
+  const n = Number(env.MAX_ATTACHMENT_BYTES);
+  if (Number.isSafeInteger(n) && n > 0) return n;
+  return storageBackend(env) === "r2" ? 26_214_400 : 10_485_760;
+}
+
+export function validUsername(s: unknown): s is string {
+  return typeof s === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._-]{1,31}$/.test(s);
+}
+
+export function validPassword(s: unknown): s is string {
+  return typeof s === "string" && s.length >= 6 && s.length <= 128;
+}
+
+export function parseCookie(req: Request, name: string): string | null {
+  const raw = req.headers.get("Cookie");
+  if (!raw) return null;
+  for (const part of raw.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq < 0) continue;
+    if (part.slice(0, eq).trim() === name) return decodeURIComponent(part.slice(eq + 1).trim());
+  }
+  return null;
+}
+
+export function sessionCookieHeader(req: Request, token: string, maxAgeSec = Math.floor(SESSION_TTL_MS / 1000)): string {
+  const secure = new URL(req.url).protocol === "https:" ? "; Secure" : "";
+  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}${secure}`;
+}
+
+export function clearCookieHeader(req: Request): string {
+  const secure = new URL(req.url).protocol === "https:" ? "; Secure" : "";
+  return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`;
+}
+
+function toPublic(r: UserRow): PublicUser {
+  return {
+    id: r.id,
+    username: r.username,
+    display_name: r.display_name,
+    email: r.email,
+    role: r.role,
+    disabled_at: r.disabled_at,
+    created_at: r.created_at,
+  };
+}
+
+async function createSession(env: Env, userId: string): Promise<string> {
+  const token = newId("s_");
+  const hash = await sha256hex(token);
+  const t = now();
+  await env.DB.prepare(
+    "INSERT INTO sessions (token_hash, user_id, created_at, last_seen, expires_at) VALUES (?, ?, ?, ?, ?)",
+  )
+    .bind(hash, userId, t, t, t + SESSION_TTL_MS)
+    .run();
+  return token;
+}
+
+export async function getSystemStatus(env: Env): Promise<Response> {
+  const row = await env.DB.prepare("SELECT COUNT(*) AS n FROM users").first<{ n: number }>();
+  const initialized = Number(row?.n ?? 0) > 0;
+  return json({
+    initialized,
+    signup: (env.SIGNUP ?? "closed").toLowerCase() === "open" ? "open" : "closed",
+    storage_backend: storageBackend(env),
+    max_attachment_bytes: maxAttachmentBytes(env),
+    max_storage_bytes: maxStorageBytes(env),
+  });
+}
+
+export async function registerUser(req: Request, env: Env): Promise<Response> {
+  await limitAuth(env, clientIp(req), "register");
+  const body = await readJson<{ username?: string; password?: string; display_name?: string; email?: string }>(req);
+  const username = body.username?.trim() ?? "";
+  if (!validUsername(username)) {
+    fail("bad_request", "用户名需为 2-32 位字母、数字、点、下划线或短横线，且以字母或数字开头");
+  }
+  if (!validPassword(body.password)) {
+    fail("bad_request", "密码长度需在 6-128 个字符之间");
+  }
+
+  const countRow = await env.DB.prepare("SELECT COUNT(*) AS n FROM users").first<{ n: number }>();
+  const isFirst = Number(countRow?.n ?? 0) === 0;
+  const signupOpen = (env.SIGNUP ?? "closed").toLowerCase() === "open";
+  if (!isFirst && !signupOpen) {
+    fail("forbidden", "当前服务器已关闭公开注册");
+  }
+
+  const id = newId("u_");
+  const t = now();
+  const role: SystemRole = isFirst ? "admin" : "member";
+  const displayName = (body.display_name ?? "").trim().slice(0, 64) || username;
+  const email = (body.email ?? "").trim().slice(0, 128);
+  const passwordHash = await hashPassword(body.password);
+
+  try {
+    await env.DB.prepare(
+      `INSERT INTO users (id, username, display_name, email, password_hash, role, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(id, username, displayName, email, passwordHash, role, t, t)
+      .run();
+  } catch (e: any) {
+    if (String(e?.message ?? e).includes("UNIQUE")) {
+      fail("conflict", "该用户名已被注册");
+    }
+    throw e;
+  }
+
+  const token = await createSession(env, id);
+  return json(
+    {
+      user: { id, username, display_name: displayName, email, role, disabled_at: null, created_at: t },
+      token,
+    },
+    201,
+    { "Set-Cookie": sessionCookieHeader(req, token) },
+  );
+}
+
+export async function loginUser(req: Request, env: Env): Promise<Response> {
+  await limitAuth(env, clientIp(req), "login");
+  const body = await readJson<{ username?: string; password?: string }>(req);
+  const username = body.username?.trim() ?? "";
+  const password = body.password ?? "";
+  if (!username || !password) {
+    fail("bad_request", "请输入用户名和密码");
+  }
+
+  const row = await env.DB.prepare(
+    "SELECT id, username, display_name, email, password_hash, role, disabled_at, created_at FROM users WHERE username = ?",
+  )
+    .bind(username)
+    .first<UserRow>();
+
+  const ok = await verifyPassword(password, row?.password_hash ?? DUMMY_HASH);
+  if (!row || !ok) {
+    fail("unauthorized", "用户名或密码错误");
+  }
+  if (row.disabled_at) {
+    fail("forbidden", "账号已被禁用");
+  }
+
+  const token = await createSession(env, row.id);
+  return json({ user: toPublic(row), token }, 200, { "Set-Cookie": sessionCookieHeader(req, token) });
+}
+
+export async function authenticate(req: Request, env: Env): Promise<Who> {
+  const auth = req.headers.get("Authorization");
+  let token: string | null = null;
+  if (auth?.startsWith("Bearer ")) {
+    token = auth.slice(7).trim();
+  } else {
+    token = parseCookie(req, SESSION_COOKIE);
+  }
+  if (!token) fail("unauthorized", "请先登录");
+
+  const hash = await sha256hex(token);
+  const row = await env.DB.prepare(
+    `SELECT s.token_hash, s.expires_at, s.revoked_at, s.last_seen,
+            u.id AS user_id, u.username, u.display_name, u.role, u.disabled_at
+       FROM sessions s
+       JOIN users u ON u.id = s.user_id
+      WHERE s.token_hash = ?`,
+  )
+    .bind(hash)
+    .first<{
+      token_hash: string;
+      expires_at: number;
+      revoked_at: number | null;
+      last_seen: number;
+      user_id: string;
+      username: string;
+      display_name: string;
+      role: SystemRole;
+      disabled_at: number | null;
+    }>();
+
+  const t = now();
+  if (!row || row.revoked_at || row.expires_at < t) {
+    fail("unauthorized", "登录状态已失效，请重新登录");
+  }
+  if (row.disabled_at) {
+    fail("forbidden", "账号已被禁用");
+  }
+
+  if (t - row.last_seen > LAST_SEEN_STEP_MS) {
+    await env.DB.prepare("UPDATE sessions SET last_seen = ?, expires_at = ? WHERE token_hash = ?")
+      .bind(t, t + SESSION_TTL_MS, hash)
+      .run();
+  }
+
+  return {
+    user: row.user_id,
+    username: row.username,
+    display_name: row.display_name,
+    role: row.role,
+    session: row.token_hash,
+  };
+}
+
+export async function logoutUser(req: Request, env: Env, who: Who): Promise<Response> {
+  await env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE token_hash = ?").bind(now(), who.session).run();
+  return json({ ok: true }, 200, { "Set-Cookie": clearCookieHeader(req) });
+}
+
+export async function getMe(env: Env, who: Who): Promise<Response> {
+  const row = await env.DB.prepare(
+    "SELECT id, username, display_name, email, role, disabled_at, created_at FROM users WHERE id = ?",
+  )
+    .bind(who.user)
+    .first<PublicUser>();
+  if (!row) fail("unauthorized", "登录状态已失效，请重新登录");
+  return json({
+    user: row,
+    storage_backend: storageBackend(env),
+    max_attachment_bytes: maxAttachmentBytes(env),
+    max_storage_bytes: maxStorageBytes(env),
+  });
+}
+
+export async function changePassword(req: Request, env: Env, who: Who): Promise<Response> {
+  const body = await readJson<{ old_password?: string; new_password?: string }>(req);
+  if (!validPassword(body.new_password)) {
+    fail("bad_request", "新密码长度需在 6-128 个字符之间");
+  }
+  const row = await env.DB.prepare("SELECT password_hash FROM users WHERE id = ?")
+    .bind(who.user)
+    .first<{ password_hash: string }>();
+  if (!row || !(await verifyPassword(body.old_password ?? "", row.password_hash))) {
+    fail("unauthorized", "原密码错误");
+  }
+  const nextHash = await hashPassword(body.new_password);
+  const t = now();
+  await env.DB.batch([
+    env.DB.prepare("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?").bind(nextHash, t, who.user),
+    env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND token_hash != ? AND revoked_at IS NULL").bind(
+      t,
+      who.user,
+      who.session,
+    ),
+  ]);
+  return json({ ok: true });
+}
+
+export async function listUsers(env: Env, who: Who): Promise<Response> {
+  const sql =
+    who.role === "admin"
+      ? "SELECT id, username, display_name, email, role, disabled_at, created_at FROM users ORDER BY created_at ASC"
+      : "SELECT id, username, display_name, '' AS email, role, disabled_at, created_at FROM users WHERE disabled_at IS NULL ORDER BY display_name ASC, username ASC";
+  const rows = (await env.DB.prepare(sql).all<PublicUser>()).results;
+  return json({ users: rows });
+}
+
+export async function createUserByAdmin(req: Request, env: Env, who: Who): Promise<Response> {
+  if (who.role !== "admin") fail("forbidden", "仅系统管理员可执行此操作");
+  const body = await readJson<{
+    username?: string;
+    password?: string;
+    display_name?: string;
+    email?: string;
+    role?: SystemRole;
+  }>(req);
+  const username = body.username?.trim() ?? "";
+  if (!validUsername(username)) {
+    fail("bad_request", "用户名需为 2-32 位字母、数字、点、下划线或短横线，且以字母或数字开头");
+  }
+  if (!validPassword(body.password)) {
+    fail("bad_request", "密码长度需在 6-128 个字符之间");
+  }
+  if (body.role !== undefined && !isSystemRole(body.role)) {
+    fail("bad_request", "无效的系统角色");
+  }
+  const role: SystemRole = body.role ?? "member";
+  const displayName = (body.display_name ?? "").trim().slice(0, 64) || username;
+  const email = (body.email ?? "").trim().slice(0, 128);
+  const id = newId("u_");
+  const t = now();
+  const passwordHash = await hashPassword(body.password);
+
+  try {
+    await env.DB.prepare(
+      `INSERT INTO users (id, username, display_name, email, password_hash, role, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(id, username, displayName, email, passwordHash, role, t, t)
+      .run();
+  } catch (e: any) {
+    if (String(e?.message ?? e).includes("UNIQUE")) {
+      fail("conflict", "该用户名已被注册");
+    }
+    throw e;
+  }
+
+  return json(
+    { user: { id, username, display_name: displayName, email, role, disabled_at: null, created_at: t } },
+    201,
+  );
+}
+
+export async function updateUserByAdmin(req: Request, env: Env, who: Who, userId: string): Promise<Response> {
+  if (who.role !== "admin") fail("forbidden", "仅系统管理员可执行此操作");
+  const existing = await env.DB.prepare(
+    "SELECT id, username, display_name, email, role, disabled_at, created_at FROM users WHERE id = ?",
+  )
+    .bind(userId)
+    .first<PublicUser>();
+  if (!existing) fail("not_found", "用户不存在");
+
+  const body = await readJson<{
+    display_name?: string;
+    email?: string;
+    role?: SystemRole;
+    disabled?: boolean;
+    password?: string;
+  }>(req);
+
+  const displayName =
+    body.display_name !== undefined ? body.display_name.trim().slice(0, 64) || existing.username : existing.display_name;
+  const email = body.email !== undefined ? body.email.trim().slice(0, 128) : existing.email;
+  let role: SystemRole = existing.role;
+  if (body.role !== undefined) {
+    if (!isSystemRole(body.role)) {
+      fail("bad_request", "无效的系统角色");
+    }
+    if (userId === who.user && body.role !== "admin") {
+      fail("bad_request", "不能取消自己的管理员权限");
+    }
+    role = body.role;
+  }
+
+  const t = now();
+  let disabledAt = existing.disabled_at;
+  if (body.disabled !== undefined) {
+    if (userId === who.user && body.disabled) {
+      fail("bad_request", "不能禁用当前登录的管理员账号");
+    }
+    disabledAt = body.disabled ? t : null;
+  }
+
+  const stmts: D1PreparedStatement[] = [];
+  if (body.password !== undefined && body.password !== "") {
+    if (!validPassword(body.password)) fail("bad_request", "新密码长度需在 6-128 个字符之间");
+    const passwordHash = await hashPassword(body.password);
+    stmts.push(
+      env.DB.prepare(
+        "UPDATE users SET display_name = ?, email = ?, role = ?, disabled_at = ?, password_hash = ?, updated_at = ? WHERE id = ?",
+      ).bind(displayName, email, role, disabledAt, passwordHash, t, userId),
+    );
+    stmts.push(env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(t, userId));
+  } else {
+    stmts.push(
+      env.DB.prepare("UPDATE users SET display_name = ?, email = ?, role = ?, disabled_at = ?, updated_at = ? WHERE id = ?").bind(
+        displayName,
+        email,
+        role,
+        disabledAt,
+        t,
+        userId,
+      ),
+    );
+    if (disabledAt !== null) {
+      stmts.push(env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(t, userId));
+    }
+  }
+
+  await env.DB.batch(stmts);
+  return json({
+    user: {
+      id: existing.id,
+      username: existing.username,
+      display_name: displayName,
+      email,
+      role,
+      disabled_at: disabledAt,
+      created_at: existing.created_at,
+    },
+  });
+}

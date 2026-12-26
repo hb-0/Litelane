@@ -1,0 +1,194 @@
+// Litelane Worker entrypoint:
+//   /api/*     -> Bilingual REST API (Auth, Projects, Sprints, Stories/Tasks/Bugs, Kanban, Attachments)
+//   /*         -> Cloudflare Workers Static Assets (SPA fallback handled by wrangler `assets`)
+//   scheduled  -> Daily orphan attachment cleanup
+
+import {
+  authenticate,
+  changePassword,
+  createUserByAdmin,
+  getMe,
+  getSystemStatus,
+  listUsers,
+  loginUser,
+  logoutUser,
+  registerUser,
+  updateUserByAdmin,
+} from "./auth";
+import { withStorage } from "./blobs";
+import type { Env } from "./env";
+import { ApiError, errorResponse, fail, json } from "./http";
+import { detectRequestLang } from "./i18n";
+import {
+  cleanupOrphanAttachments,
+  deleteAttachment,
+  downloadAttachment,
+  getStorageInfo,
+  uploadAttachment,
+} from "./routes/attachments";
+import {
+  createComment,
+  createWorkItem,
+  deleteComment,
+  deleteWorkItem,
+  getBugStats,
+  getDashboard,
+  getWorkItem,
+  listProjectItems,
+  updateWorkItem,
+} from "./routes/items";
+import {
+  createProject,
+  deleteProject,
+  getProject,
+  listProjects,
+  removeProjectMember,
+  updateProject,
+  upsertProjectMember,
+} from "./routes/projects";
+import { createSprint, deleteSprint, listSprints, updateSprint } from "./routes/sprints";
+
+export { Blobs } from "./blobs";
+export { Limiter } from "./limiter";
+
+function corsHeaders(env: Env, req: Request): Record<string, string> {
+  const origin = req.headers.get("Origin");
+  if (!origin || !env.ALLOWED_ORIGINS) return {};
+  const allowed = env.ALLOWED_ORIGINS.split(",").map((s) => s.trim()).filter(Boolean);
+  if (!allowed.includes(origin) && !allowed.includes("*")) return {};
+  return {
+    "Access-Control-Allow-Origin": origin,
+    "Access-Control-Allow-Credentials": "true",
+    "Access-Control-Allow-Methods": "GET,POST,PATCH,DELETE,OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type,Authorization",
+    Vary: "Origin",
+  };
+}
+
+function withCors(resp: Response, headers: Record<string, string>): Response {
+  const keys = Object.keys(headers);
+  if (keys.length === 0) return resp;
+  const next = new Response(resp.body, resp);
+  for (const k of keys) next.headers.set(k, headers[k]);
+  return next;
+}
+
+async function routeApi(req: Request, env: Env, url: URL): Promise<Response> {
+  const m = req.method;
+  const p = url.pathname;
+
+  // Public endpoints
+  if (m === "GET" && p === "/api/health") return json({ ok: true });
+  if (m === "GET" && p === "/api/status") return getSystemStatus(env);
+  if (m === "POST" && p === "/api/auth/register") return registerUser(req, env);
+  if (m === "POST" && p === "/api/auth/login") return loginUser(req, env);
+
+  // Authenticated endpoints
+  const who = await authenticate(req, env);
+
+  if (m === "POST" && p === "/api/auth/logout") return logoutUser(req, env, who);
+  if (m === "GET" && p === "/api/auth/me") return getMe(env, who);
+  if (m === "POST" && p === "/api/auth/password") return changePassword(req, env, who);
+
+  // Dashboard & storage
+  if (m === "GET" && p === "/api/dashboard") return getDashboard(env, who);
+  if (m === "GET" && p === "/api/admin/storage") return getStorageInfo(env, who);
+
+  // Users
+  if (m === "GET" && p === "/api/users") return listUsers(env, who);
+  if (m === "POST" && p === "/api/users") return createUserByAdmin(req, env, who);
+  let match = p.match(/^\/api\/users\/([^/]+)$/);
+  if (match && m === "PATCH") return updateUserByAdmin(req, env, who, match[1]);
+
+  // Projects & members
+  if (m === "GET" && p === "/api/projects") return listProjects(env, who);
+  if (m === "POST" && p === "/api/projects") return createProject(req, env, who);
+  match = p.match(/^\/api\/projects\/([^/]+)$/);
+  if (match) {
+    if (m === "GET") return getProject(env, who, match[1]);
+    if (m === "PATCH") return updateProject(req, env, who, match[1]);
+    if (m === "DELETE") return deleteProject(env, who, match[1]);
+  }
+  match = p.match(/^\/api\/projects\/([^/]+)\/members$/);
+  if (match && m === "POST") return upsertProjectMember(req, env, who, match[1]);
+  match = p.match(/^\/api\/projects\/([^/]+)\/members\/([^/]+)$/);
+  if (match && m === "DELETE") return removeProjectMember(env, who, match[1], match[2]);
+
+  // Sprints
+  match = p.match(/^\/api\/projects\/([^/]+)\/sprints$/);
+  if (match) {
+    if (m === "GET") return listSprints(env, who, match[1]);
+    if (m === "POST") return createSprint(req, env, who, match[1]);
+  }
+  match = p.match(/^\/api\/sprints\/([^/]+)$/);
+  if (match) {
+    if (m === "PATCH") return updateSprint(req, env, who, match[1]);
+    if (m === "DELETE") return deleteSprint(env, who, match[1]);
+  }
+
+  // Work items (Stories, Tasks, Bugs)
+  match = p.match(/^\/api\/projects\/([^/]+)\/bug-stats$/);
+  if (match && m === "GET") return getBugStats(req, env, who, match[1]);
+  match = p.match(/^\/api\/projects\/([^/]+)\/items$/);
+  if (match) {
+    if (m === "GET") return listProjectItems(req, env, who, match[1]);
+    if (m === "POST") return createWorkItem(req, env, who, match[1]);
+  }
+  match = p.match(/^\/api\/items\/([^/]+)$/);
+  if (match) {
+    if (m === "GET") return getWorkItem(env, who, match[1]);
+    if (m === "PATCH") return updateWorkItem(req, env, who, match[1]);
+    if (m === "DELETE") return deleteWorkItem(env, who, match[1]);
+  }
+
+  // Comments
+  match = p.match(/^\/api\/items\/([^/]+)\/comments$/);
+  if (match && m === "POST") return createComment(req, env, who, match[1]);
+  match = p.match(/^\/api\/comments\/([^/]+)$/);
+  if (match && m === "DELETE") return deleteComment(env, who, match[1]);
+
+  // Attachments
+  match = p.match(/^\/api\/projects\/([^/]+)\/attachments$/);
+  if (match && m === "POST") return uploadAttachment(req, env, who, match[1]);
+  match = p.match(/^\/api\/attachments\/([^/]+)$/);
+  if (match) {
+    if (m === "GET") return downloadAttachment(req, env, who, match[1]);
+    if (m === "DELETE") return deleteAttachment(env, who, match[1]);
+  }
+
+  fail("not_found", `未知路由 ${m} ${p}`);
+}
+
+export default {
+  async fetch(req: Request, env: Env): Promise<Response> {
+    withStorage(env);
+    const url = new URL(req.url);
+
+    if (!url.pathname.startsWith("/api/")) {
+      if (env.ASSETS) return env.ASSETS.fetch(req);
+      return new Response("Not Found", { status: 404 });
+    }
+
+    const cors = corsHeaders(env, req);
+    if (req.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: cors });
+    }
+
+    const lang = detectRequestLang(req);
+    try {
+      const resp = await routeApi(req, env, url);
+      return withCors(resp, cors);
+    } catch (e) {
+      if (e instanceof ApiError) {
+        return withCors(errorResponse(e, lang), cors);
+      }
+      console.error(e);
+      return withCors(errorResponse(new ApiError("internal", "服务器内部错误"), lang), cors);
+    }
+  },
+
+  async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+    withStorage(env);
+    await cleanupOrphanAttachments(env);
+  },
+};

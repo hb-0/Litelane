@@ -1,0 +1,139 @@
+// Lightweight bilingual (ZH/EN) helpers for Litelane API error messages.
+
+export type Lang = "zh" | "en";
+
+export const LANG_COOKIE = "litelane_lang";
+
+export function matchLangTag(tag: string | null | undefined): Lang | null {
+  if (!tag) return null;
+  const norm = tag.trim().toLowerCase().replace(/_/g, "-");
+  if (!norm || norm === "*") return null;
+  const primary = norm.split("-")[0];
+  if (primary === "zh") return "zh";
+  if (primary === "en") return "en";
+  return null;
+}
+
+export function readLangCookie(cookieHeader: string | null): Lang | null {
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx < 0) continue;
+    if (part.slice(0, idx).trim() !== LANG_COOKIE) continue;
+    const v = part.slice(idx + 1).trim();
+    if (v === "en" || v === "zh") return v;
+  }
+  return null;
+}
+
+export function parseAcceptLanguage(header: string | null): Lang {
+  if (!header) return "zh";
+  const entries = header
+    .split(",")
+    .map((raw, idx) => {
+      const parts = raw.trim().split(";");
+      const tag = parts[0]?.trim() ?? "";
+      let q = 1;
+      for (let i = 1; i < parts.length; i++) {
+        const kv = parts[i].trim().split("=");
+        if (kv[0]?.trim().toLowerCase() === "q") {
+          const parsed = Number(kv[1]);
+          q = Number.isFinite(parsed) ? parsed : 0;
+        }
+      }
+      return { tag, q, idx };
+    })
+    .filter((e) => e.tag && e.q > 0)
+    .sort((a, b) => b.q - a.q || a.idx - b.idx);
+
+  for (const entry of entries) {
+    const matched = matchLangTag(entry.tag);
+    if (matched) return matched;
+  }
+  return "en";
+}
+
+/** Resolve effective language: Cookie > Accept-Language > "zh". */
+export function detectRequestLang(req: Request): Lang {
+  return readLangCookie(req.headers.get("Cookie")) ?? parseAcceptLanguage(req.headers.get("Accept-Language"));
+}
+
+const ERROR_ZH_TO_EN: Record<string, string> = {
+  "服务器内部错误": "Internal server error",
+  "请求体不是有效的 JSON": "Request body is not valid JSON",
+  "请求过于频繁，请一分钟后再试": "Too many requests, please try again in a minute",
+  "请先登录": "Please sign in first",
+  "登录状态已失效，请重新登录": "Session expired, please sign in again",
+  "账号已被禁用": "This account has been disabled",
+  "当前服务器已关闭公开注册": "Public registration is disabled on this server",
+  "用户名需为 2-32 位字母、数字、点、下划线或短横线，且以字母或数字开头":
+    "Username must be 2-32 characters (letters, digits, ., _, -) starting with a letter or digit",
+  "密码长度需在 6-128 个字符之间": "Password must be 6-128 characters long",
+  "新密码长度需在 6-128 个字符之间": "New password must be 6-128 characters long",
+  "原密码错误": "Current password is incorrect",
+  "该用户名已被注册": "Username is already taken",
+  "请输入用户名和密码": "Please enter username and password",
+  "用户名或密码错误": "Invalid username or password",
+  "仅系统管理员可执行此操作": "Only system administrators can perform this action",
+  "无效的系统角色": "Invalid system role",
+  "不能禁用当前登录的管理员账号": "Cannot disable your own administrator account",
+  "不能取消自己的管理员权限": "Cannot remove your own administrator role",
+  "用户不存在": "User not found",
+  "项目不存在": "Project not found",
+  "无权访问该项目": "You do not have access to this project",
+  "仅项目管理员或系统管理员可新建项目": "Only project administrators or system administrators can create projects",
+  "仅项目负责人或系统管理员可执行此操作": "Only project owners or system administrators can perform this action",
+  "只读成员无法修改项目内容": "Viewers cannot modify project data",
+  "项目名称不能为空（最多 80 字）": "Project name is required (max 80 chars)",
+  "项目标识需为 2-12 位大写字母或数字，且以字母开头": "Project key must be 2-12 uppercase letters/digits starting with a letter",
+  "该项目标识已被占用": "Project key is already in use",
+  "无效的项目角色": "Invalid project role",
+  "无法移除项目最后一位负责人": "Cannot remove the last project owner",
+  "迭代不存在": "Sprint not found",
+  "迭代名称不能为空（最多 80 字）": "Sprint name is required (max 80 chars)",
+  "日期格式需为 YYYY-MM-DD": "Date must be in YYYY-MM-DD format",
+  "结束日期不能早于开始日期": "End date cannot be earlier than start date",
+  "预计截止日期不能早于预计开始日期": "Due date cannot be earlier than planned start date",
+  "该迭代已关闭": "Sprint is already closed",
+  "目标迭代不存在或已关闭": "Target sprint does not exist or is closed",
+  "工作项不存在": "Work item not found",
+  "无效的工作项类型": "Invalid work item kind",
+  "标题不能为空（最多 200 字）": "Title is required (max 200 chars)",
+  "无效的状态值": "Invalid status for this work item kind",
+  "无效的优先级": "Invalid priority",
+  "无效的严重程度": "Invalid severity",
+  "无效的解决结果": "Invalid resolution",
+  "预计工时必须为非负数字": "Estimated hours must be a non-negative number",
+  "关联的父级需求不存在或不属于当前项目": "Parent story not found in this project",
+  "需求不支持关联父级工作项": "Stories cannot have a parent item",
+  "不能将工作项自身设为父项": "An item cannot be its own parent",
+  "关联的父级工作项不存在或不属于当前项目": "Parent work item not found in this project",
+  "任务仅支持关联需求": "Tasks can only link to a story",
+  "缺陷仅支持关联需求或任务": "Bugs can only link to a story or task",
+  "仅当前复查人、项目负责人或系统管理员可验证关闭缺陷":
+    "Only the assigned verifier, project owner, or system administrator can verify and close this bug",
+  "该缺陷待复查中，仅当前复查人、项目负责人或系统管理员可验证关闭或重新激活":
+    "Only the assigned verifier, project owner, or system administrator can close or reopen a resolved bug",
+  "已解决的缺陷处于待复查只读状态，请先重新激活后再编辑": "Resolved bugs are read-only while awaiting verification; reopen first to edit",
+  "已解决的缺陷仅项目负责人或系统管理员可转派复查人": "Only project owners or system administrators can reassign the verifier of a resolved bug",
+  "所属迭代不存在或不属于当前项目": "Sprint not found in this project",
+  "指派人不是该项目成员": "Assignee is not a member of this project",
+  "评论内容不能为空": "Comment body cannot be empty",
+  "评论不存在": "Comment not found",
+  "无权修改或删除该评论": "No permission to edit or delete this comment",
+  "请选择要上传的文件": "Please select a file to upload",
+  "附件超过单文件大小上限": "Attachment exceeds the single-file size limit",
+  "附件存储空间已满，请联系管理员清理": "Attachment storage quota exceeded, please contact an administrator",
+  "附件不存在": "Attachment not found",
+  "无权删除该附件": "No permission to delete this attachment",
+  "不支持的存储后端配置": "Storage backend is not configured",
+};
+
+export function localizeErrorMessage(message: string, lang: Lang): string {
+  if (lang === "zh") return message;
+  const exact = ERROR_ZH_TO_EN[message];
+  if (exact) return exact;
+  const m = message.match(/^未知路由 (.+)$/);
+  if (m) return `Unknown route ${m[1]}`;
+  return message;
+}
