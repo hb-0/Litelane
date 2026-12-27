@@ -417,6 +417,11 @@ const DICT = {
   burndownDailySpent: { zh: "当日消耗", en: "Daily Spent" },
   burndownInferredHint: { zh: "该迭代未设置起止日期，已自动推算展示区间。", en: "Dates inferred automatically (sprint start/end not set)." },
   burndownEmpty: { zh: "当前迭代暂无工作项", en: "No work items in this sprint" },
+  optionalSpentHours: { zh: "本次耗时 (h，可选)", en: "Spent Hours (h, optional)" },
+  completeConfirmTitle: { zh: "标记为已完成", en: "Mark as Done" },
+  completeNotePlaceholder: { zh: "可选：填写完成说明（将自动发布为评论）...", en: "Optional: completion notes (posted as comment)..." },
+  confirmComplete: { zh: "确认完成", en: "Confirm Done" },
+  itemCompletedToast: { zh: "已标记为已完成", en: "Marked as done" },
 } as const;
 
 export type DictKey = keyof typeof DICT;

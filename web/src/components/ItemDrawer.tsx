@@ -65,17 +65,12 @@ export const ItemDrawer: React.FC<Props> = ({
   const [commentBody, setCommentBody] = useState("");
   const [commentAttIds, setCommentAttIds] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
-  const [bugAction, setBugAction] = useState<null | "resolve" | "reopen">(null);
+  const [bugAction, setBugAction] = useState<null | "resolve" | "reopen" | "complete">(null);
   const [actionResolution, setActionResolution] = useState<Resolution>("fixed");
   const [actionAssigneeId, setActionAssigneeId] = useState("");
+  const [actionSpent, setActionSpent] = useState("");
   const [actionNote, setActionNote] = useState("");
   const [actionBusy, setActionBusy] = useState(false);
-  const [showLogForm, setShowLogForm] = useState(false);
-  const [logDate, setLogDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [logSpent, setLogSpent] = useState("");
-  const [logRemaining, setLogRemaining] = useState("");
-  const [logNote, setLogNote] = useState("");
-  const [logBusy, setLogBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const canEdit = projectRole !== "viewer" || me.role === "admin";
@@ -101,7 +96,6 @@ export const ItemDrawer: React.FC<Props> = ({
     setCommentAttIds([]);
     setBugAction(null);
     setActionNote("");
-    setShowLogForm(false);
     void load();
   }, [itemId]);
 
@@ -122,8 +116,15 @@ export const ItemDrawer: React.FC<Props> = ({
     const it = detail.item;
     setActionResolution(it.resolution ?? "fixed");
     setActionAssigneeId(it.reporter_id || it.assignee_id || "");
+    setActionSpent("");
     setActionNote("");
     setBugAction("resolve");
+  }
+
+  function openCompletePanel() {
+    setActionSpent("");
+    setActionNote("");
+    setBugAction("complete");
   }
 
   function openReopenPanel() {
@@ -146,6 +147,7 @@ export const ItemDrawer: React.FC<Props> = ({
       suggestedFixer = it.assignee_id;
     }
     setActionAssigneeId(suggestedFixer);
+    setActionSpent("");
     setActionNote("");
     setBugAction("reopen");
   }
@@ -157,6 +159,7 @@ export const ItemDrawer: React.FC<Props> = ({
     setError("");
     try {
       const it = detail.item;
+      const spentVal = actionSpent.trim() === "" ? null : Number(actionSpent);
       if (bugAction === "resolve") {
         await apiFetch(`/api/items/${it.id}`, {
           method: "PATCH",
@@ -166,12 +169,28 @@ export const ItemDrawer: React.FC<Props> = ({
             assignee_id: actionAssigneeId || null,
           },
         });
+      } else if (bugAction === "complete") {
+        await apiFetch(`/api/items/${it.id}`, {
+          method: "PATCH",
+          body: { status: "done" },
+        });
       } else {
         await apiFetch(`/api/items/${it.id}`, {
           method: "PATCH",
           body: {
             status: "active",
             assignee_id: actionAssigneeId || null,
+          },
+        });
+      }
+      if ((bugAction === "resolve" || bugAction === "complete") && spentVal !== null && Number.isFinite(spentVal) && spentVal > 0) {
+        await apiFetch(`/api/items/${it.id}/work-logs`, {
+          method: "POST",
+          body: {
+            work_date: new Date().toISOString().slice(0, 10),
+            spent_hours: spentVal,
+            remaining_hours: 0,
+            note: actionNote.trim(),
           },
         });
       }
@@ -183,10 +202,20 @@ export const ItemDrawer: React.FC<Props> = ({
       }
       const mode = bugAction;
       setBugAction(null);
+      setActionSpent("");
       setActionNote("");
       await load();
       onChanged();
-      onToast(t(lang, mode === "resolve" ? "bugResolvedToast" : "bugReopenedToast"));
+      onToast(
+        t(
+          lang,
+          mode === "resolve"
+            ? "bugResolvedToast"
+            : mode === "complete"
+              ? "itemCompletedToast"
+              : "bugReopenedToast",
+        ),
+      );
     } catch (err: any) {
       setError(err?.message ?? "Update failed");
     } finally {
@@ -322,42 +351,6 @@ export const ItemDrawer: React.FC<Props> = ({
       onChanged();
     } catch (err: any) {
       setError(err?.message ?? "Failed");
-    }
-  }
-
-  function openLogForm() {
-    if (!detail) return;
-    setLogDate(new Date().toISOString().slice(0, 10));
-    setLogSpent("");
-    const baseRem = detail.item.remaining_hours ?? detail.item.estimate_hours;
-    setLogRemaining(baseRem !== null && baseRem !== undefined ? String(baseRem) : "");
-    setLogNote("");
-    setShowLogForm(true);
-  }
-
-  async function submitWorkLog(e: React.FormEvent) {
-    e.preventDefault();
-    if (!detail || !logSpent) return;
-    setLogBusy(true);
-    setError("");
-    try {
-      await apiFetch(`/api/items/${detail.item.id}/work-logs`, {
-        method: "POST",
-        body: {
-          work_date: logDate,
-          spent_hours: Number(logSpent),
-          remaining_hours: logRemaining === "" ? undefined : Number(logRemaining),
-          note: logNote.trim(),
-        },
-      });
-      setShowLogForm(false);
-      onToast(t(lang, "workLoggedToast"));
-      await load();
-      onChanged();
-    } catch (err: any) {
-      setError(err?.message ?? "Failed");
-    } finally {
-      setLogBusy(false);
     }
   }
 
@@ -655,92 +648,19 @@ export const ItemDrawer: React.FC<Props> = ({
                 </div>
               )}
 
-              {/* Work Logs */}
-              <div className="drawer-section">
-                <h3>
-                  <span>
-                    {t(lang, "workLogs")} ({detail.work_logs?.length ?? 0})
-                    {Number(item.spent_hours ?? 0) > 0 && (
-                      <span className="muted" style={{ fontWeight: 500, marginLeft: 6 }}>
-                        · {t(lang, "spentHours")}: {item.spent_hours}h
-                      </span>
-                    )}
-                  </span>
-                  {canEdit && !showLogForm && (
-                    <button type="button" className="btn btn-xs" onClick={openLogForm}>
-                      + {t(lang, "logWork")}
-                    </button>
-                  )}
-                </h3>
-                {showLogForm && (
-                  <form onSubmit={submitWorkLog} className="webhook-form" style={{ marginBottom: 10 }}>
-                    <div className="row-3">
-                      <div className="field">
-                        <label>{t(lang, "workDate")}</label>
-                        <input
-                          className="input"
-                          type="date"
-                          value={logDate}
-                          onChange={(e) => setLogDate(e.target.value)}
-                          required
-                        />
-                      </div>
-                      <div className="field">
-                        <label>{t(lang, "spentHours")} *</label>
-                        <input
-                          className="input"
-                          type="number"
-                          min="0.01"
-                          max="1000"
-                          step="any"
-                          value={logSpent}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setLogSpent(val);
-                            const num = Number(val);
-                            const baseRem = item.remaining_hours ?? item.estimate_hours;
-                            if (Number.isFinite(num) && num > 0 && baseRem !== null && baseRem !== undefined) {
-                              setLogRemaining(String(Math.round(Math.max(0, Number(baseRem) - num) * 100) / 100));
-                            }
-                          }}
-                          required
-                          autoFocus
-                        />
-                      </div>
-                      <div className="field">
-                        <label>{t(lang, "remainingHours")}</label>
-                        <input
-                          className="input"
-                          type="number"
-                          min="0"
-                          step="0.5"
-                          value={logRemaining}
-                          onChange={(e) => setLogRemaining(e.target.value)}
-                        />
-                      </div>
-                    </div>
-                    <div className="field" style={{ marginBottom: 8 }}>
-                      <input
-                        className="input"
-                        value={logNote}
-                        onChange={(e) => setLogNote(e.target.value)}
-                        placeholder={t(lang, "logNotePlaceholder")}
-                        maxLength={500}
-                      />
-                    </div>
-                    <div style={{ display: "flex", justifyContent: "flex-end", gap: 6 }}>
-                      <button type="button" className="btn btn-xs" onClick={() => setShowLogForm(false)}>
-                        {t(lang, "cancel")}
-                      </button>
-                      <button type="submit" className="btn btn-xs btn-primary" disabled={logBusy || !logSpent}>
-                        {t(lang, "save")}
-                      </button>
-                    </div>
-                  </form>
-                )}
-                {!detail.work_logs || detail.work_logs.length === 0 ? (
-                  !showLogForm && <div className="muted">{t(lang, "noItems")}</div>
-                ) : (
+              {/* Work Logs (only shown when records exist; logged smoothly on Resolve / Done) */}
+              {detail.work_logs && detail.work_logs.length > 0 && (
+                <div className="drawer-section">
+                  <h3>
+                    <span>
+                      {t(lang, "workLogs")} ({detail.work_logs.length})
+                      {Number(item.spent_hours ?? 0) > 0 && (
+                        <span className="muted" style={{ fontWeight: 500, marginLeft: 6 }}>
+                          · {t(lang, "spentHours")}: {item.spent_hours}h
+                        </span>
+                      )}
+                    </span>
+                  </h3>
                   <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                     {detail.work_logs.map((wl) => (
                       <div key={wl.id} className="activity-row">
@@ -761,8 +681,8 @@ export const ItemDrawer: React.FC<Props> = ({
                       </div>
                     ))}
                   </div>
-                )}
-              </div>
+                </div>
+              )}
 
               {/* Attachments */}
               <div className="drawer-section">
@@ -878,6 +798,10 @@ export const ItemDrawer: React.FC<Props> = ({
                     const nextStatus = e.target.value;
                     if (item.kind === "bug" && nextStatus === "resolved") {
                       openResolvePanel();
+                      return;
+                    }
+                    if (item.kind !== "bug" && nextStatus === "done" && item.status !== "done" && item.status !== "closed") {
+                      openCompletePanel();
                       return;
                     }
                     void patchItem({ status: nextStatus });
@@ -1126,59 +1050,92 @@ export const ItemDrawer: React.FC<Props> = ({
       </div>
     </div>
 
-    {/* Resolve / Reopen centered modal with backdrop */}
+    {/* Resolve / Reopen / Complete centered modal with backdrop */}
     {bugAction && item && canEdit && (
       <div className="modal-overlay" onClick={() => setBugAction(null)}>
         <div className="modal" onClick={(e) => e.stopPropagation()}>
           <div className="modal-head">
-            <h2>{t(lang, bugAction === "resolve" ? "resolveConfirmTitle" : "reopenConfirmTitle")}</h2>
+            <h2>
+              {t(
+                lang,
+                bugAction === "resolve"
+                  ? "resolveConfirmTitle"
+                  : bugAction === "complete"
+                    ? "completeConfirmTitle"
+                    : "reopenConfirmTitle",
+              )}
+            </h2>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => setBugAction(null)}>✕</button>
           </div>
           <form onSubmit={submitBugAction}>
-            <div className={bugAction === "resolve" ? "row-2" : ""}>
-              {bugAction === "resolve" && (
+            {bugAction !== "complete" && (
+              <div className={bugAction === "resolve" ? "row-2" : ""}>
+                {bugAction === "resolve" && (
+                  <div className="field">
+                    <label>{t(lang, "resolution")}</label>
+                    <select
+                      className="select"
+                      value={actionResolution}
+                      onChange={(e) => setActionResolution(e.target.value as Resolution)}
+                    >
+                      {(["fixed", "by_design", "duplicate", "wontfix", "external", "cannot_repro"] as Resolution[]).map((r) => (
+                        <option key={r} value={r}>{tDynamic(lang, "resolution", r)}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
                 <div className="field">
-                  <label>{t(lang, "resolution")}</label>
+                  <label>{t(lang, bugAction === "resolve" ? "assignVerifier" : "assignFixer")}</label>
                   <select
                     className="select"
-                    value={actionResolution}
-                    onChange={(e) => setActionResolution(e.target.value as Resolution)}
+                    value={actionAssigneeId}
+                    onChange={(e) => setActionAssigneeId(e.target.value)}
                   >
-                    {(["fixed", "by_design", "duplicate", "wontfix", "external", "cannot_repro"] as Resolution[]).map((r) => (
-                      <option key={r} value={r}>{tDynamic(lang, "resolution", r)}</option>
+                    <option value="">{t(lang, "unassigned")}</option>
+                    {!members.some((m) => m.user_id === item.reporter_id) && (
+                      <option value={item.reporter_id}>
+                        {item.reporter_name || item.reporter_username} ({t(lang, "reporter")})
+                      </option>
+                    )}
+                    {members.map((m) => (
+                      <option key={m.user_id} value={m.user_id}>
+                        {m.display_name || m.username}
+                        {m.user_id === item.reporter_id ? ` (${t(lang, "reporter")})` : ""}
+                      </option>
                     ))}
                   </select>
                 </div>
-              )}
-              <div className="field">
-                <label>{t(lang, bugAction === "resolve" ? "assignVerifier" : "assignFixer")}</label>
-                <select
-                  className="select"
-                  value={actionAssigneeId}
-                  onChange={(e) => setActionAssigneeId(e.target.value)}
-                >
-                  <option value="">{t(lang, "unassigned")}</option>
-                  {!members.some((m) => m.user_id === item.reporter_id) && (
-                    <option value={item.reporter_id}>
-                      {item.reporter_name || item.reporter_username} ({t(lang, "reporter")})
-                    </option>
-                  )}
-                  {members.map((m) => (
-                    <option key={m.user_id} value={m.user_id}>
-                      {m.display_name || m.username}
-                      {m.user_id === item.reporter_id ? ` (${t(lang, "reporter")})` : ""}
-                    </option>
-                  ))}
-                </select>
               </div>
-            </div>
+            )}
+            {(bugAction === "resolve" || bugAction === "complete") && (
+              <div className="field">
+                <label>{t(lang, "optionalSpentHours")}</label>
+                <input
+                  className="input"
+                  type="number"
+                  min="0.01"
+                  max="1000"
+                  step="any"
+                  value={actionSpent}
+                  onChange={(e) => setActionSpent(e.target.value)}
+                  placeholder={item.estimate_hours ? `${t(lang, "estimateHours")}: ${item.estimate_hours}` : ""}
+                />
+              </div>
+            )}
             <div className="field">
               <MentionTextarea
                 style={{ minHeight: 84 }}
                 value={actionNote}
                 onChange={setActionNote}
                 members={members}
-                placeholder={t(lang, bugAction === "resolve" ? "resolveNotePlaceholder" : "reopenReasonPlaceholder")}
+                placeholder={t(
+                  lang,
+                  bugAction === "resolve"
+                    ? "resolveNotePlaceholder"
+                    : bugAction === "complete"
+                      ? "completeNotePlaceholder"
+                      : "reopenReasonPlaceholder",
+                )}
                 autoFocus
               />
             </div>
@@ -1187,7 +1144,14 @@ export const ItemDrawer: React.FC<Props> = ({
                 {t(lang, "cancel")}
               </button>
               <button type="submit" className="btn btn-primary" disabled={actionBusy}>
-                {t(lang, bugAction === "resolve" ? "confirmResolve" : "confirmReopen")}
+                {t(
+                  lang,
+                  bugAction === "resolve"
+                    ? "confirmResolve"
+                    : bugAction === "complete"
+                      ? "confirmComplete"
+                      : "confirmReopen",
+                )}
               </button>
             </div>
           </form>
