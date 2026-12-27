@@ -51,6 +51,7 @@ const DICT = {
   dashboard: { zh: "我的地盘", en: "My Workspace" },
   projects: { zh: "项目列表", en: "Projects" },
   newProject: { zh: "新建项目", en: "New Project" },
+  systemSettings: { zh: "系统设置", en: "System Settings" },
   memberAdmin: { zh: "成员管理", en: "Members" },
   storageAdmin: { zh: "存储管理", en: "Storage" },
   webhookAdmin: { zh: "全局 Webhook", en: "Global Webhooks" },

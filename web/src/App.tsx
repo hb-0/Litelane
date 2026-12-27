@@ -29,10 +29,9 @@ import {
 
 type NavPage =
   | { type: "dashboard" }
-  | { type: "admin_users" }
-  | { type: "admin_storage" }
-  | { type: "admin_webhooks" }
+  | { type: "settings" }
   | { type: "project"; projectId: string };
+type SettingsTab = "users" | "storage" | "webhooks";
 type ProjectTab = "sprints" | "stories" | "tasks" | "bugs" | "kanban";
 
 function statusBadgeClass(status: string): string {
@@ -76,6 +75,7 @@ export const App: React.FC = () => {
 
   // App state
   const [page, setPage] = useState<NavPage>({ type: "dashboard" });
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("users");
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [unreadNotifs, setUnreadNotifs] = useState(0);
@@ -522,29 +522,6 @@ export const App: React.FC = () => {
           )}
         </button>
 
-        {me.role === "admin" && (
-          <>
-            <button
-              className={`nav-item ${page.type === "admin_users" ? "active" : ""}`}
-              onClick={() => setPage({ type: "admin_users" })}
-            >
-              <span>{t(lang, "memberAdmin")}</span>
-            </button>
-            <button
-              className={`nav-item ${page.type === "admin_storage" ? "active" : ""}`}
-              onClick={() => setPage({ type: "admin_storage" })}
-            >
-              <span>{t(lang, "storageAdmin")}</span>
-            </button>
-            <button
-              className={`nav-item ${page.type === "admin_webhooks" ? "active" : ""}`}
-              onClick={() => setPage({ type: "admin_webhooks" })}
-            >
-              <span>{t(lang, "webhookAdmin")}</span>
-            </button>
-          </>
-        )}
-
         <div className="nav-section">
           <span>{t(lang, "projects")}</span>
           {canCreateProject && <button className="btn btn-xs" onClick={() => setShowNewProject(true)}>+</button>}
@@ -571,6 +548,14 @@ export const App: React.FC = () => {
         ))}
 
         <div className="sidebar-foot">
+          {me.role === "admin" && (
+            <button
+              className={`nav-item ${page.type === "settings" ? "active" : ""}`}
+              onClick={() => setPage({ type: "settings" })}
+            >
+              <span>{t(lang, "systemSettings")}</span>
+            </button>
+          )}
           <div className="sidebar-user">
             <span style={{ fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               {me.display_name || me.username}
@@ -915,10 +900,10 @@ export const App: React.FC = () => {
           </>
         )}
 
-        {page.type === "admin_users" && me.role === "admin" && (
+        {page.type === "settings" && me.role === "admin" && (
           <>
             <div className="topbar">
-              <div className="topbar-title"><h1>{t(lang, "memberAdmin")}</h1></div>
+              <div className="topbar-title"><h1>{t(lang, "systemSettings")}</h1></div>
               <NotificationBell
                 lang={lang}
                 unreadCount={unreadNotifs}
@@ -926,42 +911,25 @@ export const App: React.FC = () => {
                 onOpenNotification={(n) => void openNotificationTarget(n)}
               />
             </div>
-            <div className="content">
-              <AdminUsersView lang={lang} me={me} onToast={showToast} />
-            </div>
-          </>
-        )}
-
-        {page.type === "admin_storage" && me.role === "admin" && (
-          <>
-            <div className="topbar">
-              <div className="topbar-title"><h1>{t(lang, "storageAdmin")}</h1></div>
-              <NotificationBell
-                lang={lang}
-                unreadCount={unreadNotifs}
-                onUnreadCountChange={setUnreadNotifs}
-                onOpenNotification={(n) => void openNotificationTarget(n)}
-              />
+            <div className="tabs">
+              {([
+                { key: "users", label: t(lang, "memberAdmin") },
+                { key: "storage", label: t(lang, "storageAdmin") },
+                { key: "webhooks", label: t(lang, "webhookAdmin") },
+              ] as { key: SettingsTab; label: string }[]).map((tb) => (
+                <button
+                  key={tb.key}
+                  className={`tab ${settingsTab === tb.key ? "active" : ""}`}
+                  onClick={() => setSettingsTab(tb.key)}
+                >
+                  {tb.label}
+                </button>
+              ))}
             </div>
             <div className="content">
-              <AdminStorageView lang={lang} />
-            </div>
-          </>
-        )}
-
-        {page.type === "admin_webhooks" && me.role === "admin" && (
-          <>
-            <div className="topbar">
-              <div className="topbar-title"><h1>{t(lang, "webhookAdmin")}</h1></div>
-              <NotificationBell
-                lang={lang}
-                unreadCount={unreadNotifs}
-                onUnreadCountChange={setUnreadNotifs}
-                onOpenNotification={(n) => void openNotificationTarget(n)}
-              />
-            </div>
-            <div className="content">
-              <WebhookManager lang={lang} scope="global" onToast={showToast} />
+              {settingsTab === "users" && <AdminUsersView lang={lang} me={me} onToast={showToast} />}
+              {settingsTab === "storage" && <AdminStorageView lang={lang} />}
+              {settingsTab === "webhooks" && <WebhookManager lang={lang} scope="global" onToast={showToast} />}
             </div>
           </>
         )}
