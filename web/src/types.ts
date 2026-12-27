@@ -101,6 +101,8 @@ export interface Sprint {
   bug_count?: number;
   total_hours?: number;
   done_hours?: number;
+  spent_hours?: number;
+  remaining_hours?: number;
   created_at: number;
   updated_at: number;
 }
@@ -134,6 +136,8 @@ export interface WorkItem {
   reporter_username: string;
   reporter_name: string;
   estimate_hours: number | null;
+  spent_hours?: number;
+  remaining_hours?: number | null;
   start_date: string | null;
   due_date: string | null;
   sort_order: number;
@@ -193,12 +197,55 @@ export interface ParentRef {
   status?: string;
 }
 
+export interface WorkLog {
+  id: string;
+  item_id: string;
+  user_id: string;
+  user_username: string;
+  user_name: string;
+  work_date: string;
+  spent_hours: number;
+  remaining_hours: number | null;
+  note: string;
+  created_at: number;
+}
+
+export interface BurndownPoint {
+  date: string;
+  is_weekend: boolean;
+  ideal_items: number;
+  actual_items: number | null;
+  ideal_hours: number;
+  actual_hours: number | null;
+  daily_spent: number;
+}
+
+export interface BurndownData {
+  sprint_id: string;
+  sprint_name: string;
+  summary: {
+    start_date: string;
+    end_date: string;
+    has_explicit_dates: boolean;
+    today: string;
+    total_items: number;
+    done_items: number;
+    remaining_items: number;
+    total_hours: number;
+    spent_hours: number;
+    remaining_hours: number;
+    days_count: number;
+  };
+  points: BurndownPoint[];
+}
+
 export interface WorkItemDetail {
   item: WorkItem;
   parent: { id: string; seq: number; kind: ItemKind; title: string; status: string; priority: Priority } | null;
   children: WorkItem[];
   comments: Comment[];
   attachments: Attachment[];
+  work_logs?: WorkLog[];
   activities: Activity[];
 }
 

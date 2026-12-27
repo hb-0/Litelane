@@ -1549,6 +1549,53 @@ a:hover { text-decoration: underline; }
   box-shadow: var(--shadow-lg);
 }
 
+/* Phase 3: Burndown chart */
+.burndown-box {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border);
+}
+.burndown-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.burndown-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  max-height: 240px;
+}
+.burndown-line-swatch {
+  display: inline-block;
+  width: 16px;
+  height: 3px;
+  border-radius: 2px;
+}
+.burndown-line-swatch.ideal {
+  background: transparent;
+  border-top: 2px dashed var(--muted);
+  height: 0;
+}
+.burndown-tip {
+  position: absolute;
+  top: 6px;
+  right: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  box-shadow: var(--shadow);
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  pointer-events: none;
+}
+
 @media (max-width: 860px) {
   .shell { flex-direction: column; }
   .sidebar { width: 100%; height: auto; border-right: none; border-bottom: 1px solid var(--border); }

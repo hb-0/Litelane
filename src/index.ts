@@ -31,8 +31,10 @@ import {
   batchUpdateWorkItems,
   createComment,
   createWorkItem,
+  createWorkLog,
   deleteComment,
   deleteWorkItem,
+  deleteWorkLog,
   exportProjectItemsCsv,
   getBugStats,
   getDashboard,
@@ -71,7 +73,7 @@ import {
   updateProject,
   upsertProjectMember,
 } from "./routes/projects";
-import { createSprint, deleteSprint, listSprints, updateSprint } from "./routes/sprints";
+import { createSprint, deleteSprint, getSprintBurndown, listSprints, updateSprint } from "./routes/sprints";
 
 export { Blobs } from "./blobs";
 export { Limiter } from "./limiter";
@@ -164,6 +166,8 @@ async function routeApi(req: Request, env: Env, url: URL, ctx?: ExecutionContext
     if (m === "GET") return listSprints(env, who, match[1]);
     if (m === "POST") return createSprint(req, env, who, match[1]);
   }
+  match = p.match(/^\/api\/sprints\/([^/]+)\/burndown$/);
+  if (match && m === "GET") return getSprintBurndown(env, who, match[1]);
   match = p.match(/^\/api\/sprints\/([^/]+)$/);
   if (match) {
     if (m === "PATCH") return updateSprint(req, env, who, match[1]);
@@ -210,6 +214,12 @@ async function routeApi(req: Request, env: Env, url: URL, ctx?: ExecutionContext
     if (m === "PATCH") return updateWorkItem(req, env, who, match[1], ctx);
     if (m === "DELETE") return deleteWorkItem(env, who, match[1]);
   }
+
+  // Work logs
+  match = p.match(/^\/api\/items\/([^/]+)\/work-logs$/);
+  if (match && m === "POST") return createWorkLog(req, env, who, match[1]);
+  match = p.match(/^\/api\/work-logs\/([^/]+)$/);
+  if (match && m === "DELETE") return deleteWorkLog(env, who, match[1]);
 
   // Comments
   match = p.match(/^\/api\/items\/([^/]+)\/comments$/);

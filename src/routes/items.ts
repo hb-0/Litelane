@@ -48,6 +48,8 @@ interface WorkItemRow {
   assignee_id: string | null;
   reporter_id: string;
   estimate_hours: number | null;
+  spent_hours: number;
+  remaining_hours: number | null;
   start_date: string | null;
   due_date: string | null;
   sort_order: number;
@@ -800,6 +802,7 @@ export async function createWorkItem(
     label_ids?: string[];
     assignee_id?: string | null;
     estimate_hours?: number | null;
+    remaining_hours?: number | null;
     start_date?: string | null;
     due_date?: string | null;
     attachment_ids?: string[];
@@ -884,13 +887,14 @@ export async function createWorkItem(
   if (!seqRow) fail("not_found", "项目不存在");
 
   const closedAt = CLOSED_STATUSES.has(status) ? t : null;
+  const remainingHours = estimateHours !== null ? (CLOSED_STATUSES.has(status) ? 0 : estimateHours) : null;
   const stmts: D1PreparedStatement[] = [
     env.DB.prepare(
       `INSERT INTO work_items (
         id, project_id, seq, kind, parent_id, sprint_id, module_id, title, description,
         status, priority, severity, resolution, assignee_id, reporter_id,
-        estimate_hours, start_date, due_date, sort_order, created_at, updated_at, closed_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        estimate_hours, spent_hours, remaining_hours, start_date, due_date, sort_order, created_at, updated_at, closed_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(
       id,
       projectId,
@@ -907,6 +911,7 @@ export async function createWorkItem(
       assigneeId,
       who.user,
       estimateHours,
+      remainingHours,
       startDate,
       dueDate,
       t,
@@ -994,7 +999,7 @@ export async function getWorkItem(env: Env, who: Who, itemId: string): Promise<R
   if (!item) fail("not_found", "工作项不存在");
   await requireProjectAccess(env, item.project_id, who, "viewer");
 
-  const [parent, childrenRes, commentsRes, attachmentsRes, activitiesRes] = await Promise.all([
+  const [parent, childrenRes, commentsRes, attachmentsRes, workLogsRes, activitiesRes] = await Promise.all([
     item.parent_id
       ? env.DB.prepare("SELECT id, seq, kind, title, status, priority FROM work_items WHERE id = ?").bind(item.parent_id).first()
       : Promise.resolve(null),
@@ -1020,6 +1025,16 @@ export async function getWorkItem(env: Env, who: Who, itemId: string): Promise<R
       .bind(itemId)
       .all(),
     env.DB.prepare(
+      `SELECT l.id, l.item_id, l.user_id, u.username AS user_username, u.display_name AS user_name,
+              l.work_date, l.spent_hours, l.remaining_hours, l.note, l.created_at
+         FROM work_logs l
+         JOIN users u ON u.id = l.user_id
+        WHERE l.item_id = ?
+        ORDER BY l.work_date DESC, l.created_at DESC`,
+    )
+      .bind(itemId)
+      .all(),
+    env.DB.prepare(
       `SELECT a.id, a.actor_id, u.username AS actor_username, u.display_name AS actor_name,
               a.action, a.detail, a.created_at
          FROM activities a
@@ -1038,6 +1053,7 @@ export async function getWorkItem(env: Env, who: Who, itemId: string): Promise<R
     children: childrenRes.results.map((r) => hydrateWorkItem(r as Record<string, unknown>)),
     comments: commentsRes.results,
     attachments: attachmentsRes.results,
+    work_logs: workLogsRes.results,
     activities: activitiesRes.results,
   });
 }
@@ -1068,6 +1084,7 @@ export async function updateWorkItem(
     label_ids?: string[];
     assignee_id?: string | null;
     estimate_hours?: number | null;
+    remaining_hours?: number | null;
     start_date?: string | null;
     due_date?: string | null;
     sort_order?: number;
@@ -1258,6 +1275,29 @@ export async function updateWorkItem(
     }
   }
 
+  let remainingHours = existing.remaining_hours;
+  if (body.remaining_hours !== undefined) {
+    if (body.remaining_hours === null) {
+      remainingHours = null;
+    } else {
+      const h = Number(body.remaining_hours);
+      if (!Number.isFinite(h) || h < 0 || h > 10000) fail("bad_request", "剩余工时必须为非负数字");
+      remainingHours = Math.round(h * 100) / 100;
+    }
+  } else if (CLOSED_STATUSES.has(status) && !CLOSED_STATUSES.has(existing.status)) {
+    remainingHours = 0;
+  } else if (!CLOSED_STATUSES.has(status) && CLOSED_STATUSES.has(existing.status)) {
+    if (estimateHours !== null && (remainingHours === null || remainingHours === 0)) {
+      remainingHours = Math.round(Math.max(0, estimateHours - Number(existing.spent_hours ?? 0)) * 100) / 100;
+    }
+  } else if (
+    body.estimate_hours !== undefined &&
+    !CLOSED_STATUSES.has(status) &&
+    (existing.remaining_hours === null || (Number(existing.spent_hours ?? 0) === 0 && existing.remaining_hours === existing.estimate_hours))
+  ) {
+    remainingHours = estimateHours;
+  }
+
   let startDate = existing.kind === "bug" ? null : existing.start_date;
   if (existing.kind !== "bug" && body.start_date !== undefined) {
     startDate = body.start_date ? body.start_date.trim() : null;
@@ -1292,12 +1332,13 @@ export async function updateWorkItem(
   if (startDate !== existing.start_date) changes.start_date = [existing.start_date, startDate];
   if (dueDate !== existing.due_date) changes.due_date = [existing.due_date, dueDate];
   if (estimateHours !== existing.estimate_hours) changes.estimate_hours = [existing.estimate_hours, estimateHours];
+  if (remainingHours !== existing.remaining_hours) changes.remaining_hours = [existing.remaining_hours, remainingHours];
 
   const stmts: D1PreparedStatement[] = [
     env.DB.prepare(
       `UPDATE work_items
           SET title = ?, description = ?, status = ?, priority = ?, severity = ?, resolution = ?,
-              parent_id = ?, sprint_id = ?, module_id = ?, assignee_id = ?, estimate_hours = ?, start_date = ?, due_date = ?,
+              parent_id = ?, sprint_id = ?, module_id = ?, assignee_id = ?, estimate_hours = ?, remaining_hours = ?, start_date = ?, due_date = ?,
               sort_order = ?, updated_at = ?, closed_at = ?
         WHERE id = ?`,
     ).bind(
@@ -1312,6 +1353,7 @@ export async function updateWorkItem(
       moduleId,
       assigneeId,
       estimateHours,
+      remainingHours,
       startDate,
       dueDate,
       sortOrder,
@@ -1544,12 +1586,23 @@ export async function batchUpdateWorkItems(
     }
 
     const closedAt = CLOSED_STATUSES.has(nextStatus) ? row.closed_at ?? t : null;
+    let nextRemaining = row.remaining_hours;
+    if (CLOSED_STATUSES.has(nextStatus) && !CLOSED_STATUSES.has(row.status)) {
+      nextRemaining = 0;
+    } else if (
+      !CLOSED_STATUSES.has(nextStatus) &&
+      CLOSED_STATUSES.has(row.status) &&
+      row.estimate_hours !== null &&
+      (row.remaining_hours === null || row.remaining_hours === 0)
+    ) {
+      nextRemaining = Math.round(Math.max(0, row.estimate_hours - Number(row.spent_hours ?? 0)) * 100) / 100;
+    }
     stmts.push(
       env.DB.prepare(
         `UPDATE work_items
-            SET status = ?, priority = ?, resolution = ?, module_id = ?, assignee_id = ?, updated_at = ?, closed_at = ?
+            SET status = ?, priority = ?, resolution = ?, module_id = ?, assignee_id = ?, remaining_hours = ?, updated_at = ?, closed_at = ?
           WHERE id = ?`,
-      ).bind(nextStatus, nextPriority, nextResolution, nextModule, nextAssignee, t, closedAt, row.id),
+      ).bind(nextStatus, nextPriority, nextResolution, nextModule, nextAssignee, nextRemaining, t, closedAt, row.id),
     );
 
     if (row.kind !== "bug") {
@@ -1789,4 +1842,139 @@ export async function deleteComment(env: Env, who: Who, commentId: string): Prom
 
   await env.DB.prepare("UPDATE comments SET deleted_at = ? WHERE id = ?").bind(now(), commentId).run();
   return json({ ok: true });
+}
+
+// ---------------------------------------------------------------------------
+// Work Logs (actual spent hours & remaining hours snapshots)
+// ---------------------------------------------------------------------------
+
+export async function createWorkLog(req: Request, env: Env, who: Who, itemId: string): Promise<Response> {
+  const existing = await env.DB.prepare(
+    "SELECT id, project_id, status, estimate_hours, spent_hours, remaining_hours FROM work_items WHERE id = ?",
+  )
+    .bind(itemId)
+    .first<{
+      id: string;
+      project_id: string;
+      status: string;
+      estimate_hours: number | null;
+      spent_hours: number;
+      remaining_hours: number | null;
+    }>();
+  if (!existing) fail("not_found", "工作项不存在");
+  await requireProjectAccess(env, existing.project_id, who, "member");
+
+  const body = await readJson<{
+    work_date?: string;
+    spent_hours?: number;
+    remaining_hours?: number | null;
+    note?: string;
+  }>(req);
+
+  const spent = Number(body.spent_hours);
+  if (!Number.isFinite(spent) || spent <= 0 || spent > 1000) {
+    fail("bad_request", "本次耗时必须大于 0（最多 1000 小时）");
+  }
+  const spentRounded = Math.round(spent * 100) / 100;
+
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const workDate = body.work_date ? body.work_date.trim() : todayIso;
+  if (!isIsoDate(workDate)) fail("bad_request", "日期格式需为 YYYY-MM-DD");
+
+  let nextRemaining: number | null = existing.remaining_hours;
+  if (body.remaining_hours !== undefined) {
+    if (body.remaining_hours === null) {
+      nextRemaining = null;
+    } else {
+      const rem = Number(body.remaining_hours);
+      if (!Number.isFinite(rem) || rem < 0 || rem > 10000) fail("bad_request", "剩余工时必须为非负数字");
+      nextRemaining = Math.round(rem * 100) / 100;
+    }
+  } else {
+    const baseRem = existing.remaining_hours ?? existing.estimate_hours;
+    if (baseRem !== null) {
+      nextRemaining = CLOSED_STATUSES.has(existing.status)
+        ? 0
+        : Math.round(Math.max(0, Number(baseRem) - spentRounded) * 100) / 100;
+    }
+  }
+
+  const note = (body.note ?? "").trim().slice(0, 500);
+  const id = newId("wl_");
+  const t = now();
+  const nextTotalSpent = Math.round((Number(existing.spent_hours ?? 0) + spentRounded) * 100) / 100;
+
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO work_logs (id, project_id, item_id, user_id, work_date, spent_hours, remaining_hours, note, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(id, existing.project_id, itemId, who.user, workDate, spentRounded, nextRemaining, note, t),
+    env.DB.prepare("UPDATE work_items SET spent_hours = ?, remaining_hours = ?, updated_at = ? WHERE id = ?").bind(
+      nextTotalSpent,
+      nextRemaining,
+      t,
+      itemId,
+    ),
+    env.DB.prepare(
+      "INSERT INTO activities (project_id, item_id, actor_id, action, detail, created_at) VALUES (?, ?, ?, 'worklog', ?, ?)",
+    ).bind(
+      existing.project_id,
+      itemId,
+      who.user,
+      JSON.stringify({ spent_hours: spentRounded, remaining_hours: nextRemaining, work_date: workDate }),
+      t,
+    ),
+  ]);
+
+  return json(
+    {
+      work_log: {
+        id,
+        item_id: itemId,
+        user_id: who.user,
+        user_username: who.username,
+        user_name: who.display_name,
+        work_date: workDate,
+        spent_hours: spentRounded,
+        remaining_hours: nextRemaining,
+        note,
+        created_at: t,
+      },
+      spent_hours: nextTotalSpent,
+      remaining_hours: nextRemaining,
+    },
+    201,
+  );
+}
+
+export async function deleteWorkLog(env: Env, who: Who, logId: string): Promise<Response> {
+  const row = await env.DB.prepare("SELECT id, project_id, item_id, user_id FROM work_logs WHERE id = ?")
+    .bind(logId)
+    .first<{ id: string; project_id: string; item_id: string; user_id: string }>();
+  if (!row) fail("not_found", "工时记录不存在");
+
+  const { role } = await requireProjectAccess(env, row.project_id, who, "member");
+  if (row.user_id !== who.user && role !== "owner") {
+    fail("forbidden", "无权删除该工时记录");
+  }
+
+  const t = now();
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM work_logs WHERE id = ?").bind(logId),
+    env.DB.prepare(
+      `UPDATE work_items
+          SET spent_hours = ROUND(COALESCE((SELECT SUM(spent_hours) FROM work_logs WHERE item_id = ?), 0), 2),
+              updated_at = ?
+        WHERE id = ?`,
+    ).bind(row.item_id, t, row.item_id),
+  ]);
+
+  const item = await env.DB.prepare("SELECT spent_hours, remaining_hours FROM work_items WHERE id = ?")
+    .bind(row.item_id)
+    .first<{ spent_hours: number; remaining_hours: number | null }>();
+  return json({
+    ok: true,
+    spent_hours: Number(item?.spent_hours ?? 0),
+    remaining_hours: item?.remaining_hours ?? null,
+  });
 }

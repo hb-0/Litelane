@@ -158,6 +158,10 @@ const ERROR_ZH_TO_EN: Record<string, string> = {
   "部分标签不存在或不属于当前项目": "One or more labels not found in this project",
   "请先选择要批量操作的工作项": "Please select at least one work item",
   "单次批量操作最多支持 100 条工作项": "Batch update supports at most 100 items at once",
+  "剩余工时必须为非负数字": "Remaining hours must be a non-negative number",
+  "本次耗时必须大于 0（最多 1000 小时）": "Spent hours must be greater than 0 (max 1000h)",
+  "工时记录不存在": "Work log not found",
+  "无权删除该工时记录": "No permission to delete this work log",
 };
 
 export function localizeErrorMessage(message: string, lang: Lang): string {

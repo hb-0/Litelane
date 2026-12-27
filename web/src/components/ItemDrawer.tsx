@@ -70,6 +70,12 @@ export const ItemDrawer: React.FC<Props> = ({
   const [actionAssigneeId, setActionAssigneeId] = useState("");
   const [actionNote, setActionNote] = useState("");
   const [actionBusy, setActionBusy] = useState(false);
+  const [showLogForm, setShowLogForm] = useState(false);
+  const [logDate, setLogDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [logSpent, setLogSpent] = useState("");
+  const [logRemaining, setLogRemaining] = useState("");
+  const [logNote, setLogNote] = useState("");
+  const [logBusy, setLogBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const canEdit = projectRole !== "viewer" || me.role === "admin";
@@ -95,6 +101,7 @@ export const ItemDrawer: React.FC<Props> = ({
     setCommentAttIds([]);
     setBugAction(null);
     setActionNote("");
+    setShowLogForm(false);
     void load();
   }, [itemId]);
 
@@ -318,6 +325,54 @@ export const ItemDrawer: React.FC<Props> = ({
     }
   }
 
+  function openLogForm() {
+    if (!detail) return;
+    setLogDate(new Date().toISOString().slice(0, 10));
+    setLogSpent("");
+    const baseRem = detail.item.remaining_hours ?? detail.item.estimate_hours;
+    setLogRemaining(baseRem !== null && baseRem !== undefined ? String(baseRem) : "");
+    setLogNote("");
+    setShowLogForm(true);
+  }
+
+  async function submitWorkLog(e: React.FormEvent) {
+    e.preventDefault();
+    if (!detail || !logSpent) return;
+    setLogBusy(true);
+    setError("");
+    try {
+      await apiFetch(`/api/items/${detail.item.id}/work-logs`, {
+        method: "POST",
+        body: {
+          work_date: logDate,
+          spent_hours: Number(logSpent),
+          remaining_hours: logRemaining === "" ? undefined : Number(logRemaining),
+          note: logNote.trim(),
+        },
+      });
+      setShowLogForm(false);
+      onToast(t(lang, "workLoggedToast"));
+      await load();
+      onChanged();
+    } catch (err: any) {
+      setError(err?.message ?? "Failed");
+    } finally {
+      setLogBusy(false);
+    }
+  }
+
+  async function removeWorkLog(logId: string) {
+    if (!confirm(t(lang, "confirmDelete"))) return;
+    setError("");
+    try {
+      await apiFetch(`/api/work-logs/${logId}`, { method: "DELETE" });
+      await load();
+      onChanged();
+    } catch (err: any) {
+      setError(err?.message ?? "Failed");
+    }
+  }
+
   function renderActivityDetail(act: WorkItemDetail["activities"][number]) {
     try {
       const d = JSON.parse(act.detail);
@@ -329,6 +384,9 @@ export const ItemDrawer: React.FC<Props> = ({
         if (nextIds.length === 0) return t(lang, "backlog");
         const nameMap = new Map(sprints.map((s) => [s.id, s.name]));
         return nextIds.map((id) => nameMap.get(id) ?? id).join(", ");
+      }
+      if (act.action === "worklog" && d.spent_hours) {
+        return `+${d.spent_hours}h${d.remaining_hours !== null && d.remaining_hours !== undefined ? ` (→ ${d.remaining_hours}h)` : ""}`;
       }
       if (act.action === "attach" && d.filename) return d.filename;
       if (act.action === "comment" && d.preview) return `"${d.preview}"`;
@@ -596,6 +654,114 @@ export const ItemDrawer: React.FC<Props> = ({
                   )}
                 </div>
               )}
+
+              {/* Work Logs */}
+              <div className="drawer-section">
+                <h3>
+                  <span>
+                    {t(lang, "workLogs")} ({detail.work_logs?.length ?? 0})
+                    {Number(item.spent_hours ?? 0) > 0 && (
+                      <span className="muted" style={{ fontWeight: 500, marginLeft: 6 }}>
+                        · {t(lang, "spentHours")}: {item.spent_hours}h
+                      </span>
+                    )}
+                  </span>
+                  {canEdit && !showLogForm && (
+                    <button type="button" className="btn btn-xs" onClick={openLogForm}>
+                      + {t(lang, "logWork")}
+                    </button>
+                  )}
+                </h3>
+                {showLogForm && (
+                  <form onSubmit={submitWorkLog} className="webhook-form" style={{ marginBottom: 10 }}>
+                    <div className="row-3">
+                      <div className="field">
+                        <label>{t(lang, "workDate")}</label>
+                        <input
+                          className="input"
+                          type="date"
+                          value={logDate}
+                          onChange={(e) => setLogDate(e.target.value)}
+                          required
+                        />
+                      </div>
+                      <div className="field">
+                        <label>{t(lang, "spentHours")} *</label>
+                        <input
+                          className="input"
+                          type="number"
+                          min="0.1"
+                          step="0.5"
+                          value={logSpent}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setLogSpent(val);
+                            const num = Number(val);
+                            const baseRem = item.remaining_hours ?? item.estimate_hours;
+                            if (Number.isFinite(num) && num > 0 && baseRem !== null && baseRem !== undefined) {
+                              setLogRemaining(String(Math.round(Math.max(0, Number(baseRem) - num) * 100) / 100));
+                            }
+                          }}
+                          required
+                          autoFocus
+                        />
+                      </div>
+                      <div className="field">
+                        <label>{t(lang, "remainingHours")}</label>
+                        <input
+                          className="input"
+                          type="number"
+                          min="0"
+                          step="0.5"
+                          value={logRemaining}
+                          onChange={(e) => setLogRemaining(e.target.value)}
+                        />
+                      </div>
+                    </div>
+                    <div className="field" style={{ marginBottom: 8 }}>
+                      <input
+                        className="input"
+                        value={logNote}
+                        onChange={(e) => setLogNote(e.target.value)}
+                        placeholder={t(lang, "logNotePlaceholder")}
+                        maxLength={500}
+                      />
+                    </div>
+                    <div style={{ display: "flex", justifyContent: "flex-end", gap: 6 }}>
+                      <button type="button" className="btn btn-xs" onClick={() => setShowLogForm(false)}>
+                        {t(lang, "cancel")}
+                      </button>
+                      <button type="submit" className="btn btn-xs btn-primary" disabled={logBusy || !logSpent}>
+                        {t(lang, "save")}
+                      </button>
+                    </div>
+                  </form>
+                )}
+                {!detail.work_logs || detail.work_logs.length === 0 ? (
+                  !showLogForm && <div className="muted">{t(lang, "noItems")}</div>
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                    {detail.work_logs.map((wl) => (
+                      <div key={wl.id} className="activity-row">
+                        <span style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "baseline" }}>
+                          <span className="item-code">{wl.work_date}</span>
+                          <strong>{wl.user_name || wl.user_username}</strong>
+                          <span className="badge badge-progress">+{wl.spent_hours}h</span>
+                          {wl.remaining_hours !== null && (
+                            <span className="muted">→ {wl.remaining_hours}h</span>
+                          )}
+                          {wl.note && <span>{wl.note}</span>}
+                        </span>
+                        {(me.role === "admin" || projectRole === "owner" || wl.user_id === me.id) && (
+                          <button type="button" className="btn btn-xs btn-ghost" onClick={() => void removeWorkLog(wl.id)}>
+                            {t(lang, "delete")}
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
 
               {/* Attachments */}
               <div className="drawer-section">
@@ -892,6 +1058,31 @@ export const ItemDrawer: React.FC<Props> = ({
                     if (next !== item.estimate_hours) void patchItem({ estimate_hours: next });
                   }}
                 />
+              </div>
+
+              <div className="row-2" style={{ gap: 8 }}>
+                <div className="field">
+                  <label>{t(lang, "spentHours")}</label>
+                  <div style={{ fontSize: 13.5, fontWeight: 600, padding: "6px 0" }}>
+                    {item.spent_hours ?? 0}h
+                  </div>
+                </div>
+                <div className="field">
+                  <label>{t(lang, "remainingHours")}</label>
+                  <input
+                    className="input"
+                    type="number"
+                    min="0"
+                    step="0.5"
+                    disabled={!canEditFields}
+                    defaultValue={item.remaining_hours ?? ""}
+                    key={`rem-${item.id}-${item.remaining_hours}`}
+                    onBlur={(e) => {
+                      const next = e.target.value === "" ? null : Number(e.target.value);
+                      if (next !== (item.remaining_hours ?? null)) void patchItem({ remaining_hours: next });
+                    }}
+                  />
+                </div>
               </div>
 
               {item.kind !== "bug" && (

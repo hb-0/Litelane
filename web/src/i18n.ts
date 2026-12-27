@@ -298,6 +298,7 @@ const DICT = {
   act_sprint: { zh: "调整了所属迭代", en: "changed sprint" },
   act_comment: { zh: "发表了评论", en: "commented" },
   act_attach: { zh: "上传了附件", en: "uploaded an attachment" },
+  act_worklog: { zh: "登记了工时", en: "logged work" },
   act_update: { zh: "更新了内容", en: "updated details" },
 
   // Admin & Storage
@@ -397,6 +398,25 @@ const DICT = {
   batchUpdatedToast: { zh: "已更新", en: "Updated" },
   batchSkippedToast: { zh: "已跳过（待复查锁定或无权限）", en: "skipped (locked or forbidden)" },
   batchSkipSelect: { zh: "请先选择要修改的字段", en: "Select at least one change" },
+
+  // Phase 3: Work Logs & Burndown Chart
+  spentHours: { zh: "已耗工时 (h)", en: "Spent (h)" },
+  remainingHours: { zh: "剩余工时 (h)", en: "Remaining (h)" },
+  workLogs: { zh: "工时记录", en: "Work Logs" },
+  logWork: { zh: "记工时", en: "Log Work" },
+  workDate: { zh: "日期", en: "Date" },
+  logNotePlaceholder: { zh: "可选：简述本次完成内容...", en: "Optional: brief work summary..." },
+  workLoggedToast: { zh: "工时已登记", en: "Work logged" },
+  burndown: { zh: "燃尽图", en: "Burndown" },
+  hideBurndown: { zh: "收起燃尽图", en: "Hide Burndown" },
+  burndownByHours: { zh: "按剩余工时", en: "By Hours" },
+  burndownByItems: { zh: "按剩余事项数", en: "By Items" },
+  burndownSkipWeekends: { zh: "理想线跳过周末", en: "Skip weekends" },
+  burndownIdeal: { zh: "理想剩余", en: "Ideal" },
+  burndownActual: { zh: "实际剩余", en: "Actual" },
+  burndownDailySpent: { zh: "当日消耗", en: "Daily Spent" },
+  burndownInferredHint: { zh: "该迭代未设置起止日期，已自动推算展示区间。", en: "Dates inferred automatically (sprint start/end not set)." },
+  burndownEmpty: { zh: "当前迭代暂无工作项", en: "No work items in this sprint" },
 } as const;
 
 export type DictKey = keyof typeof DICT;

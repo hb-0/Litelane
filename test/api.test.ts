@@ -1426,7 +1426,7 @@ describe("Phase 2: modules, labels, batch updates & CSV export", () => {
     expect(csvZhResp.headers.get("content-type")).toContain("text/csv");
     const csvZhBytes = new Uint8Array(await csvZhResp.arrayBuffer());
     expect(Array.from(csvZhBytes.slice(0, 3))).toEqual([0xef, 0xbb, 0xbf]);
-    const csvZhText = new TextDecoder("utf-8", { ignoreBOM: true }).decode(csvZhBytes);
+    const csvZhText = new TextDecoder("utf-8", { fatal: false, ignoreBOM: true }).decode(csvZhBytes);
     expect(csvZhText).toContain("编号,类型,标题");
     expect(csvZhText).toContain("'=CMD|' /C calc'!A0");
     expect(csvZhText).not.toContain("No module task");
@@ -1443,5 +1443,177 @@ describe("Phase 2: modules, labels, batch updates & CSV export", () => {
     const t1PostDel = await api(`/api/items/${t1Id}`, { token: viewer.token });
     expect(t1PostDel.status).toBe(200);
     expect(t1PostDel.json.item.module_id).toBeNull();
+  });
+});
+
+describe("Phase 3: work logs & dual-metric sprint burndown", () => {
+  it("tracks spent/remaining hours with status sync and computes dual-metric burndown series", async () => {
+    let adminLogin = await api("/api/auth/login", {
+      method: "POST",
+      body: { username: "alice", password: "password123" },
+    });
+    if (adminLogin.status !== 200) {
+      adminLogin = await api("/api/auth/register", {
+        method: "POST",
+        body: { username: "alice", password: "password123", display_name: "Alice" },
+      });
+    }
+    expect([200, 201]).toContain(adminLogin.status);
+    const adminToken = adminLogin.json.token as string;
+
+    const createAndLogin = async (username: string, display_name: string) => {
+      const u = await api("/api/users", {
+        method: "POST",
+        token: adminToken,
+        body: { username, password: "password123", display_name },
+      });
+      expect(u.status).toBe(201);
+      const l = await api("/api/auth/login", {
+        method: "POST",
+        body: { username, password: "password123" },
+      });
+      expect(l.status).toBe(200);
+      return { id: u.json.user.id as string, token: l.json.token as string };
+    };
+
+    const dev = await createAndLogin("p3_dev", "P3 Dev");
+    const dev2 = await createAndLogin("p3_dev2", "P3 Dev2");
+    const viewer = await createAndLogin("p3_view", "P3 Viewer");
+
+    const proj = await api("/api/projects", {
+      method: "POST",
+      token: adminToken,
+      body: { key: "PH3", name: "Phase 3 Project" },
+    });
+    const projectId = proj.json.project.id as string;
+
+    await api(`/api/projects/${projectId}/members`, { method: "POST", token: adminToken, body: { user_id: dev.id, role: "member" } });
+    await api(`/api/projects/${projectId}/members`, { method: "POST", token: adminToken, body: { user_id: dev2.id, role: "member" } });
+    await api(`/api/projects/${projectId}/members`, { method: "POST", token: adminToken, body: { user_id: viewer.id, role: "viewer" } });
+
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const startIso = new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10);
+    const endIso = new Date(Date.now() + 4 * 86_400_000).toISOString().slice(0, 10);
+
+    const sp = await api(`/api/projects/${projectId}/sprints`, {
+      method: "POST",
+      token: adminToken,
+      body: { name: "Sprint P3", status: "active", start_date: startIso, end_date: endIso },
+    });
+    expect(sp.status).toBe(201);
+    const spId = sp.json.sprint.id as string;
+
+    // Task 1: 10h estimate -> remaining_hours auto-initialized to 10
+    const t1 = await api(`/api/projects/${projectId}/items`, {
+      method: "POST",
+      token: dev.token,
+      body: { kind: "task", title: "API refactor", sprint_ids: [spId], estimate_hours: 10 },
+    });
+    expect(t1.status).toBe(201);
+    expect(t1.json.item.spent_hours).toBe(0);
+    expect(t1.json.item.remaining_hours).toBe(10);
+    const t1Id = t1.json.item.id as string;
+
+    // Task 2: 6h estimate
+    const t2 = await api(`/api/projects/${projectId}/items`, {
+      method: "POST",
+      token: dev.token,
+      body: { kind: "task", title: "UI polish", sprint_ids: [spId], estimate_hours: 6 },
+    });
+    const t2Id = t2.json.item.id as string;
+
+    // Validation & permission checks on work logs
+    expect(
+      (await api(`/api/items/${t1Id}/work-logs`, {
+        method: "POST",
+        token: viewer.token,
+        body: { spent_hours: 2 },
+      })).status,
+    ).toBe(403);
+    expect(
+      (await api(`/api/items/${t1Id}/work-logs`, {
+        method: "POST",
+        token: dev.token,
+        body: { spent_hours: 0 },
+      })).status,
+    ).toBe(400);
+
+    // Log 3h on t1 -> remaining auto-decrements 10 -> 7
+    const wl1 = await api(`/api/items/${t1Id}/work-logs`, {
+      method: "POST",
+      token: dev.token,
+      body: { work_date: todayIso, spent_hours: 3, note: "Schema cleanup" },
+    });
+    expect(wl1.status).toBe(201);
+    expect(wl1.json.spent_hours).toBe(3);
+    expect(wl1.json.remaining_hours).toBe(7);
+    const wl1Id = wl1.json.work_log.id as string;
+
+    // Log 2h on t1 with explicit remaining_hours override -> 6h
+    const wl2 = await api(`/api/items/${t1Id}/work-logs`, {
+      method: "POST",
+      token: dev.token,
+      body: { work_date: todayIso, spent_hours: 2, remaining_hours: 6 },
+    });
+    expect(wl2.status).toBe(201);
+    expect(wl2.json.spent_hours).toBe(5);
+    expect(wl2.json.remaining_hours).toBe(6);
+
+    // Other non-owner member cannot delete dev's work log
+    expect((await api(`/api/work-logs/${wl1Id}`, { method: "DELETE", token: dev2.token })).status).toBe(403);
+
+    // Delete wl1 -> spent_hours recalculated to 2
+    const delWl1 = await api(`/api/work-logs/${wl1Id}`, { method: "DELETE", token: dev.token });
+    expect(delWl1.status).toBe(200);
+    expect(delWl1.json.spent_hours).toBe(2);
+
+    // Closing t2 automatically zeroes remaining_hours
+    const closeT2 = await api(`/api/items/${t2Id}`, {
+      method: "PATCH",
+      token: dev.token,
+      body: { status: "done" },
+    });
+    expect(closeT2.status).toBe(200);
+    expect(closeT2.json.item.remaining_hours).toBe(0);
+
+    // Reopening t2 restores remaining_hours = estimate - spent (6)
+    const reopenT2 = await api(`/api/items/${t2Id}`, {
+      method: "PATCH",
+      token: dev.token,
+      body: { status: "in_progress" },
+    });
+    expect(reopenT2.status).toBe(200);
+    expect(reopenT2.json.item.remaining_hours).toBe(6);
+
+    // Close t2 again for burndown verification
+    await api(`/api/items/${t2Id}`, { method: "PATCH", token: dev.token, body: { status: "done" } });
+
+    // Item detail returns work_logs
+    const t1Detail = await api(`/api/items/${t1Id}`, { token: viewer.token });
+    expect(t1Detail.json.work_logs).toHaveLength(1);
+    expect(t1Detail.json.work_logs[0].spent_hours).toBe(2);
+
+    // Sprint list exposes aggregated spent_hours / remaining_hours
+    const sprintsRes = await api(`/api/projects/${projectId}/sprints`, { token: viewer.token });
+    const spRow = sprintsRes.json.sprints.find((s: any) => s.id === spId);
+    expect(spRow.spent_hours).toBe(2);
+    expect(spRow.remaining_hours).toBe(6);
+
+    // Burndown API returns dual-metric daily points
+    const bd = await api(`/api/sprints/${spId}/burndown`, { token: viewer.token });
+    expect(bd.status).toBe(200);
+    expect(bd.json.summary.total_items).toBe(2);
+    expect(bd.json.summary.done_items).toBe(1);
+    expect(bd.json.summary.remaining_items).toBe(1);
+    expect(bd.json.summary.total_hours).toBe(16);
+    expect(bd.json.summary.spent_hours).toBe(2);
+    expect(bd.json.summary.remaining_hours).toBe(6);
+    expect(bd.json.points).toHaveLength(7);
+
+    const todayPt = bd.json.points.find((p: any) => p.date === todayIso);
+    expect(todayPt).toBeTruthy();
+    expect(todayPt.actual_items).toBe(1);
+    expect(todayPt.actual_hours).toBe(6);
+    expect(todayPt.daily_spent).toBe(2);
   });
 });

@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { apiFetch } from "../api";
 import { t, tDynamic } from "../i18n";
 import type { Lang, Sprint } from "../types";
+import { BurndownChart } from "./BurndownChart";
 
 interface Props {
   lang: Lang;
@@ -30,6 +31,7 @@ export const SprintsView: React.FC<Props> = ({
   const [closingSprint, setClosingSprint] = useState<Sprint | null>(null);
   const [rolloverAction, setRolloverAction] = useState<"backlog" | "move">("backlog");
   const [targetSprintId, setTargetSprintId] = useState("");
+  const [expandedBurndownId, setExpandedBurndownId] = useState<string | null>(null);
   const [error, setError] = useState("");
 
   async function createSprint(e: React.FormEvent) {
@@ -127,7 +129,13 @@ export const SprintsView: React.FC<Props> = ({
                     <span className="muted">{sp.start_date || "?"} ~ {sp.end_date || "?"}</span>
                   )}
                 </div>
-                <div style={{ display: "flex", gap: 6 }}>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  <button
+                    className={`btn btn-sm ${expandedBurndownId === sp.id ? "btn-primary" : ""}`}
+                    onClick={() => setExpandedBurndownId((cur) => (cur === sp.id ? null : sp.id))}
+                  >
+                    {expandedBurndownId === sp.id ? t(lang, "hideBurndown") : t(lang, "burndown")}
+                  </button>
                   <button className="btn btn-sm" onClick={() => onOpenBoard(sp.id)}>{t(lang, "viewBoard")}</button>
                   {canEdit && sp.status === "planned" && (
                     <button className="btn btn-sm btn-primary" onClick={() => startSprint(sp)}>{t(lang, "startSprint")}</button>
@@ -161,7 +169,16 @@ export const SprintsView: React.FC<Props> = ({
                 {Number(sp.total_hours ?? 0) > 0 && (
                   <span>{sp.done_hours ?? 0}h / {sp.total_hours}h</span>
                 )}
+                {Number(sp.spent_hours ?? 0) > 0 && (
+                  <span>{t(lang, "spentHours")}: {sp.spent_hours}h</span>
+                )}
+                {Number(sp.remaining_hours ?? 0) > 0 && (
+                  <span>{t(lang, "remainingHours")}: {sp.remaining_hours}h</span>
+                )}
               </div>
+              {expandedBurndownId === sp.id && (
+                <BurndownChart lang={lang} sprintId={sp.id} />
+              )}
             </div>
           );
         })
