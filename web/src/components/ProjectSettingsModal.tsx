@@ -31,6 +31,9 @@ export const ProjectSettingsModal: React.FC<Props> = ({
   const [name, setName] = useState(project.name);
   const [description, setDescription] = useState(project.description);
   const [status, setStatus] = useState<"active" | "archived">(project.status);
+  const [testsEnabled, setTestsEnabled] = useState(
+    project.tests_enabled === undefined ? true : Boolean(project.tests_enabled),
+  );
   const [allUsers, setAllUsers] = useState<User[]>([]);
   const [addUserId, setAddUserId] = useState("");
   const [addRole, setAddRole] = useState<ProjectRole>("member");
@@ -53,7 +56,7 @@ export const ProjectSettingsModal: React.FC<Props> = ({
     try {
       await apiFetch(`/api/projects/${project.id}`, {
         method: "PATCH",
-        body: { name: name.trim(), description: description.trim(), status },
+        body: { name: name.trim(), description: description.trim(), status, tests_enabled: testsEnabled },
       });
       onUpdated();
       onClose();
@@ -144,6 +147,17 @@ export const ProjectSettingsModal: React.FC<Props> = ({
               <option value="active">{t(lang, "active")}</option>
               <option value="archived">{t(lang, "archived")}</option>
             </select>
+          </div>
+          <div className="field">
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 8, cursor: "pointer", fontWeight: 500 }}>
+              <input
+                type="checkbox"
+                className="row-check"
+                checked={testsEnabled}
+                onChange={(e) => setTestsEnabled(e.target.checked)}
+              />
+              <span>{t(lang, "enableTestsSetting")}</span>
+            </label>
           </div>
           <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 18 }}>
             <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>{t(lang, "save")}</button>

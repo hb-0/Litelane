@@ -32,6 +32,7 @@ interface Props {
   sprints: Sprint[];
   modules: ProjectModule[];
   labels: ProjectLabel[];
+  testsEnabled?: boolean;
   onClose: () => void;
   onChanged: () => void;
   onOpenItem: (id: string) => void;
@@ -49,6 +50,7 @@ export const ItemDrawer: React.FC<Props> = ({
   sprints,
   modules,
   labels,
+  testsEnabled = true,
   onClose,
   onChanged,
   onOpenItem,
@@ -71,6 +73,8 @@ export const ItemDrawer: React.FC<Props> = ({
   const [actionSpent, setActionSpent] = useState("");
   const [actionNote, setActionNote] = useState("");
   const [actionBusy, setActionBusy] = useState(false);
+  const [newCaseTitle, setNewCaseTitle] = useState("");
+  const [addingCase, setAddingCase] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const canEdit = projectRole !== "viewer" || me.role === "admin";
@@ -366,6 +370,31 @@ export const ItemDrawer: React.FC<Props> = ({
     }
   }
 
+  async function quickAddStoryCase(e: React.FormEvent) {
+    e.preventDefault();
+    if (!detail || !newCaseTitle.trim()) return;
+    setAddingCase(true);
+    setError("");
+    try {
+      await apiFetch(`/api/projects/${detail.item.project_id}/test-cases`, {
+        method: "POST",
+        body: {
+          title: newCaseTitle.trim(),
+          story_id: detail.item.id,
+          module_id: detail.item.module_id,
+          priority: detail.item.priority,
+        },
+      });
+      setNewCaseTitle("");
+      await load();
+      onChanged();
+    } catch (err: any) {
+      setError(err?.message ?? "Failed");
+    } finally {
+      setAddingCase(false);
+    }
+  }
+
   function renderActivityDetail(act: WorkItemDetail["activities"][number]) {
     try {
       const d = JSON.parse(act.detail);
@@ -522,6 +551,14 @@ export const ItemDrawer: React.FC<Props> = ({
                 </div>
               )}
 
+              {detail.source_case && (
+                <div style={{ marginBottom: 8 }}>
+                  <span className="badge badge-muted">
+                    {t(lang, "sourceCase")}: TC-{detail.source_case.seq} {detail.source_case.title}
+                  </span>
+                </div>
+              )}
+
               {editing && canEditFields ? (
                 <div>
                   <div className="field">
@@ -644,6 +681,71 @@ export const ItemDrawer: React.FC<Props> = ({
                         </div>
                       ))}
                     </div>
+                  )}
+                </div>
+              )}
+
+              {/* Acceptance Test Cases for Stories */}
+              {testsEnabled && item.kind === "story" && (
+                <div className="drawer-section">
+                  <h3>
+                    <span>{t(lang, "acceptanceCases")} ({detail.linked_cases?.length ?? 0})</span>
+                  </h3>
+                  {detail.linked_cases && detail.linked_cases.length > 0 && (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: canEdit ? 8 : 0 }}>
+                      {detail.linked_cases.map((tc) => (
+                        <div
+                          key={tc.id}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 8,
+                            padding: "6px 10px",
+                            borderRadius: 8,
+                            border: "1px solid var(--border)",
+                            fontSize: 13,
+                          }}
+                        >
+                          <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                            <span className="item-code">TC-{tc.seq}</span>
+                            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{tc.title}</span>
+                          </span>
+                          <span style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                            {tc.open_bug_count > 0 && (
+                              <span className="badge badge-bug">{tc.open_bug_count} Bug</span>
+                            )}
+                            <span
+                              className={`badge ${
+                                tc.latest_run_status === "passed"
+                                  ? "badge-done"
+                                  : tc.latest_run_status === "failed"
+                                    ? "badge-bug"
+                                    : tc.latest_run_status === "blocked"
+                                      ? "badge-review"
+                                      : "badge-muted"
+                              }`}
+                            >
+                              {tDynamic(lang, "tr", tc.latest_run_status ?? "untested")}
+                            </span>
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {canEdit && (
+                    <form onSubmit={quickAddStoryCase} style={{ display: "flex", gap: 6 }}>
+                      <input
+                        className="input"
+                        value={newCaseTitle}
+                        onChange={(e) => setNewCaseTitle(e.target.value)}
+                        placeholder={`+ ${t(lang, "newTestCase")}...`}
+                        maxLength={200}
+                      />
+                      <button type="submit" className="btn btn-sm" disabled={addingCase || !newCaseTitle.trim()}>
+                        +
+                      </button>
+                    </form>
                   )}
                 </div>
               )}

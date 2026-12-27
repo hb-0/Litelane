@@ -53,6 +53,19 @@ import {
   updateModule,
 } from "./routes/taxonomy";
 import {
+  addSprintTestRuns,
+  createTestCase,
+  deleteTestCase,
+  duplicateTestCase,
+  getTestCase,
+  listSprintTestRuns,
+  listTestCases,
+  removeSprintTestRun,
+  syncSprintTestRuns,
+  updateSprintTestRun,
+  updateTestCase,
+} from "./routes/tests";
+import {
   cleanupOldNotifications,
   createGlobalWebhook,
   createProjectWebhook,
@@ -213,6 +226,33 @@ async function routeApi(req: Request, env: Env, url: URL, ctx?: ExecutionContext
     if (m === "GET") return getWorkItem(env, who, match[1]);
     if (m === "PATCH") return updateWorkItem(req, env, who, match[1], ctx);
     if (m === "DELETE") return deleteWorkItem(env, who, match[1]);
+  }
+
+  // Test cases & sprint test runs
+  match = p.match(/^\/api\/projects\/([^/]+)\/test-cases$/);
+  if (match) {
+    if (m === "GET") return listTestCases(req, env, who, match[1]);
+    if (m === "POST") return createTestCase(req, env, who, match[1]);
+  }
+  match = p.match(/^\/api\/test-cases\/([^/]+)\/duplicate$/);
+  if (match && m === "POST") return duplicateTestCase(env, who, match[1]);
+  match = p.match(/^\/api\/test-cases\/([^/]+)$/);
+  if (match) {
+    if (m === "GET") return getTestCase(env, who, match[1]);
+    if (m === "PATCH") return updateTestCase(req, env, who, match[1]);
+    if (m === "DELETE") return deleteTestCase(env, who, match[1]);
+  }
+  match = p.match(/^\/api\/sprints\/([^/]+)\/test-runs\/sync$/);
+  if (match && m === "POST") return syncSprintTestRuns(env, who, match[1]);
+  match = p.match(/^\/api\/sprints\/([^/]+)\/test-runs\/([^/]+)$/);
+  if (match) {
+    if (m === "PATCH") return updateSprintTestRun(req, env, who, match[1], match[2]);
+    if (m === "DELETE") return removeSprintTestRun(env, who, match[1], match[2]);
+  }
+  match = p.match(/^\/api\/sprints\/([^/]+)\/test-runs$/);
+  if (match) {
+    if (m === "GET") return listSprintTestRuns(env, who, match[1]);
+    if (m === "POST") return addSprintTestRuns(req, env, who, match[1]);
   }
 
   // Work logs

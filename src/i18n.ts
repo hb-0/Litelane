@@ -162,6 +162,13 @@ const ERROR_ZH_TO_EN: Record<string, string> = {
   "本次耗时必须大于 0（最多 1000 小时）": "Spent hours must be greater than 0 (max 1000h)",
   "工时记录不存在": "Work log not found",
   "无权删除该工时记录": "No permission to delete this work log",
+  "测试用例不存在": "Test case not found",
+  "用例标题不能为空（最多 200 字）": "Test case title is required (max 200 chars)",
+  "关联的需求不存在或不属于当前项目": "Linked story not found in this project",
+  "关联的测试用例不存在或不属于当前项目": "Linked test case not found in this project",
+  "请先选择要加入测试的用例": "Please select at least one test case",
+  "无效的测试执行状态": "Invalid test run status",
+  "测试执行记录不存在": "Test run record not found",
 };
 
 export function localizeErrorMessage(message: string, lang: Lang): string {

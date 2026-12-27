@@ -10,6 +10,7 @@ import { labelChipStyle } from "./components/LabelPicker";
 import { NotificationBell } from "./components/NotificationBell";
 import { ProjectSettingsModal } from "./components/ProjectSettingsModal";
 import { SprintsView } from "./components/SprintsView";
+import { TestsView } from "./components/TestsView";
 import { WebhookManager } from "./components/WebhookManager";
 import { getInitialLang, persistLang, t, tDynamic } from "./i18n";
 import {
@@ -35,7 +36,7 @@ type NavPage =
   | { type: "settings" }
   | { type: "project"; projectId: string };
 type SettingsTab = "users" | "storage" | "webhooks";
-type ProjectTab = "sprints" | "stories" | "tasks" | "bugs" | "kanban";
+type ProjectTab = "sprints" | "stories" | "tasks" | "bugs" | "kanban" | "tests";
 
 function statusBadgeClass(status: string): string {
   if (status === "in_progress") return "badge-progress";
@@ -121,7 +122,14 @@ export const App: React.FC = () => {
 
   // Modals & Drawers
   const [activeItemId, setActiveItemId] = useState<string | null>(null);
-  const [createModal, setCreateModal] = useState<{ kind: ItemKind; parent?: ParentRef | null } | null>(null);
+  const [createModal, setCreateModal] = useState<{
+    kind: ItemKind;
+    parent?: ParentRef | null;
+    title?: string;
+    description?: string;
+    moduleId?: string | null;
+    caseId?: string | null;
+  } | null>(null);
   const [showNewProject, setShowNewProject] = useState(false);
   const [newProjKey, setNewProjKey] = useState("");
   const [newProjName, setNewProjName] = useState("");
@@ -239,7 +247,7 @@ export const App: React.FC = () => {
 
   const loadProjectItems = useCallback(
     async (projectId: string, currentTab: ProjectTab) => {
-      if (currentTab === "sprints") return;
+      if (currentTab === "sprints" || currentTab === "tests") return;
       const params = buildListParams(currentTab);
       params.set("limit", "200");
 
@@ -359,6 +367,20 @@ export const App: React.FC = () => {
     if (!me || page.type !== "project") return;
     void loadProjectItems(page.projectId, tab).catch((e) => setGlobalError(e.message));
   }, [me, page, tab, loadProjectItems]);
+
+  // If tests module is disabled in project settings while viewing the Tests tab, switch back to Sprints.
+  useEffect(() => {
+    if (
+      page.type === "project" &&
+      projectDetail &&
+      projectDetail.id === page.projectId &&
+      projectDetail.tests_enabled !== undefined &&
+      !projectDetail.tests_enabled &&
+      tab === "tests"
+    ) {
+      setTab("sprints");
+    }
+  }, [page, projectDetail, tab]);
 
   // Deep link support (?project=...&item=...) from webhook cards
   useEffect(() => {
@@ -617,6 +639,11 @@ export const App: React.FC = () => {
   const canCreateProject = me.role === "admin" || me.role === "project_admin";
   const currentProject = page.type === "project" ? projectDetail : null;
   const canEditProject = currentProject ? currentProject.my_role !== "viewer" || me.role === "admin" : false;
+  const testsEnabled = currentProject
+    ? currentProject.tests_enabled === undefined
+      ? true
+      : Boolean(currentProject.tests_enabled)
+    : false;
   const canOwnerProject = currentProject ? currentProject.my_role === "owner" || me.role === "admin" : false;
   const listKind: ItemKind | null = tab === "stories" ? "story" : tab === "tasks" ? "task" : tab === "bugs" ? "bug" : null;
   const storageTip = status
@@ -1119,14 +1146,21 @@ export const App: React.FC = () => {
             </div>
 
             <div className="tabs">
-              {(["sprints", "stories", "tasks", "bugs", "kanban"] as ProjectTab[]).map((tb) => (
+              {([
+                "sprints",
+                "stories",
+                "tasks",
+                "bugs",
+                "kanban",
+                ...(testsEnabled ? (["tests"] as ProjectTab[]) : []),
+              ] as ProjectTab[]).map((tb) => (
                 <button
                   key={tb}
                   className={`tab ${tab === tb ? "active" : ""}`}
                   onClick={() => {
                     setTab(tb);
                     setReporterFilter("");
-                    if (tb !== "kanban" && tb !== "sprints") setStatusFilter("open");
+                    if (tb !== "kanban" && tb !== "sprints" && tb !== "tests") setStatusFilter("open");
                   }}
                 >
                   {t(lang, tb)}
@@ -1149,6 +1183,32 @@ export const App: React.FC = () => {
                     setSprintFilter(spId);
                     setTab("kanban");
                   }}
+                />
+              )}
+
+              {tab === "tests" && testsEnabled && (
+                <TestsView
+                  lang={lang}
+                  projectId={currentProject.id}
+                  sprints={sprints}
+                  modules={modules}
+                  canEdit={canEditProject}
+                  canOwner={canOwnerProject}
+                  meId={me.id}
+                  refreshKey={statsRefreshKey}
+                  onFileBug={(prefill) =>
+                    setCreateModal({
+                      kind: "bug",
+                      parent: prefill.parent,
+                      title: prefill.title,
+                      description: prefill.description,
+                      moduleId: prefill.moduleId,
+                      caseId: prefill.caseId,
+                    })
+                  }
+                  onOpenItem={(id) => setActiveItemId(id)}
+                  onToast={showToast}
+                  onError={setGlobalError}
                 />
               )}
 
@@ -1605,6 +1665,7 @@ export const App: React.FC = () => {
           sprints={sprints}
           modules={modules}
           labels={labels}
+          testsEnabled={testsEnabled}
           onClose={() => setActiveItemId(null)}
           onChanged={() => void refreshCurrent()}
           onOpenItem={(id) => setActiveItemId(id)}
@@ -1621,6 +1682,10 @@ export const App: React.FC = () => {
           initialKind={createModal.kind}
           initialParent={createModal.parent}
           initialSprintId={sprintFilter && sprintFilter !== "backlog" ? sprintFilter : null}
+          initialTitle={createModal.title}
+          initialDescription={createModal.description}
+          initialModuleId={createModal.moduleId}
+          initialCaseId={createModal.caseId}
           members={members}
           sprints={sprints}
           modules={modules}

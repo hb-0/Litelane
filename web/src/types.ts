@@ -37,6 +37,7 @@ export interface ProjectSummary {
   description: string;
   status: "active" | "archived";
   item_seq: number;
+  tests_enabled?: number | boolean;
   my_role: ProjectRole;
   member_count?: number;
   open_stories?: number;
@@ -121,6 +122,7 @@ export interface WorkItem {
   sprints: SprintRef[];
   module_id: string | null;
   module_name: string | null;
+  case_id?: string | null;
   label_ids: string[];
   labels: LabelRef[];
   title: string;
@@ -239,6 +241,74 @@ export interface BurndownData {
   points: BurndownPoint[];
 }
 
+export type TestRunStatus = "untested" | "passed" | "failed" | "blocked" | "skipped";
+
+export interface TestCase {
+  id: string;
+  project_id: string;
+  project_key: string;
+  seq: number;
+  module_id: string | null;
+  module_name: string | null;
+  story_id: string | null;
+  story_seq: number | null;
+  story_title: string | null;
+  story_status: string | null;
+  title: string;
+  precondition: string;
+  steps: string;
+  expected: string;
+  priority: Priority;
+  created_by: string;
+  created_by_name: string;
+  created_by_username: string;
+  updated_by_name: string;
+  bug_count: number;
+  open_bug_count: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface TestRunRow {
+  sprint_id: string;
+  case_id: string;
+  run_status: TestRunStatus;
+  executed_by: string | null;
+  executed_by_name: string | null;
+  executed_by_username: string | null;
+  executed_at: number | null;
+  note: string;
+  seq: number;
+  title: string;
+  precondition: string;
+  steps: string;
+  expected: string;
+  priority: Priority;
+  module_id: string | null;
+  module_name: string | null;
+  story_id: string | null;
+  story_seq: number | null;
+  story_title: string | null;
+  project_key: string;
+  bug_count: number;
+  open_bug_count: number;
+}
+
+export interface TestRunsResponse {
+  sprint_id: string;
+  sprint_name: string;
+  summary: {
+    total: number;
+    untested: number;
+    passed: number;
+    failed: number;
+    blocked: number;
+    skipped: number;
+    pass_rate: number;
+  };
+  runs: TestRunRow[];
+}
+
 export interface WorkItemDetail {
   item: WorkItem;
   parent: { id: string; seq: number; kind: ItemKind; title: string; status: string; priority: Priority } | null;
@@ -247,6 +317,15 @@ export interface WorkItemDetail {
   attachments: Attachment[];
   work_logs?: WorkLog[];
   activities: Activity[];
+  source_case?: { id: string; seq: number; title: string; priority: Priority } | null;
+  linked_cases?: Array<{
+    id: string;
+    seq: number;
+    title: string;
+    priority: Priority;
+    latest_run_status: TestRunStatus | null;
+    open_bug_count: number;
+  }>;
 }
 
 export interface DashboardData {

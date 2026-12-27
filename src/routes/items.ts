@@ -39,6 +39,7 @@ interface WorkItemRow {
   parent_id: string | null;
   sprint_id: string | null;
   module_id: string | null;
+  case_id: string | null;
   title: string;
   description: string;
   status: string;
@@ -177,6 +178,15 @@ async function verifyProjectModule(env: Env, projectId: string, moduleId: string
     .first<{ id: string }>();
   if (!row) {
     fail("bad_request", "所属模块不存在或不属于当前项目");
+  }
+}
+
+async function verifyProjectCase(env: Env, projectId: string, caseId: string): Promise<void> {
+  const row = await env.DB.prepare("SELECT id FROM test_cases WHERE id = ? AND project_id = ?")
+    .bind(caseId, projectId)
+    .first<{ id: string }>();
+  if (!row) {
+    fail("bad_request", "关联的测试用例不存在或不属于当前项目");
   }
 }
 
@@ -799,6 +809,7 @@ export async function createWorkItem(
     sprint_id?: string | null;
     sprint_ids?: string[];
     module_id?: string | null;
+    case_id?: string | null;
     label_ids?: string[];
     assignee_id?: string | null;
     estimate_hours?: number | null;
@@ -847,6 +858,11 @@ export async function createWorkItem(
     await verifyProjectModule(env, projectId, moduleId);
   }
 
+  const caseId = body.case_id ? body.case_id.trim() : null;
+  if (caseId) {
+    await verifyProjectCase(env, projectId, caseId);
+  }
+
   const labelIds = parseLabelIdsInput(body.label_ids) ?? [];
   if (labelIds.length > 0) {
     await verifyProjectLabels(env, projectId, labelIds);
@@ -891,10 +907,10 @@ export async function createWorkItem(
   const stmts: D1PreparedStatement[] = [
     env.DB.prepare(
       `INSERT INTO work_items (
-        id, project_id, seq, kind, parent_id, sprint_id, module_id, title, description,
+        id, project_id, seq, kind, parent_id, sprint_id, module_id, case_id, title, description,
         status, priority, severity, resolution, assignee_id, reporter_id,
         estimate_hours, spent_hours, remaining_hours, start_date, due_date, sort_order, created_at, updated_at, closed_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(
       id,
       projectId,
@@ -903,6 +919,7 @@ export async function createWorkItem(
       parentId,
       primarySprintId,
       moduleId,
+      caseId,
       title,
       description,
       status,
@@ -999,7 +1016,7 @@ export async function getWorkItem(env: Env, who: Who, itemId: string): Promise<R
   if (!item) fail("not_found", "工作项不存在");
   await requireProjectAccess(env, item.project_id, who, "viewer");
 
-  const [parent, childrenRes, commentsRes, attachmentsRes, workLogsRes, activitiesRes] = await Promise.all([
+  const [parent, childrenRes, commentsRes, attachmentsRes, workLogsRes, activitiesRes, sourceCase, linkedCasesRes] = await Promise.all([
     item.parent_id
       ? env.DB.prepare("SELECT id, seq, kind, title, status, priority FROM work_items WHERE id = ?").bind(item.parent_id).first()
       : Promise.resolve(null),
@@ -1045,6 +1062,24 @@ export async function getWorkItem(env: Env, who: Who, itemId: string): Promise<R
     )
       .bind(itemId)
       .all(),
+    item.case_id
+      ? env.DB.prepare("SELECT id, seq, title, priority FROM test_cases WHERE id = ?").bind(item.case_id).first()
+      : Promise.resolve(null),
+    item.kind === "story"
+      ? env.DB.prepare(
+          `SELECT tc.id, tc.seq, tc.title, tc.priority,
+                  (SELECT tr.status FROM test_runs tr JOIN sprints s ON s.id = tr.sprint_id
+                    WHERE tr.case_id = tc.id
+                    ORDER BY CASE s.status WHEN 'active' THEN 0 WHEN 'planned' THEN 1 ELSE 2 END, COALESCE(tr.executed_at, 0) DESC
+                    LIMIT 1) AS latest_run_status,
+                  (SELECT COUNT(*) FROM work_items w WHERE w.case_id = tc.id AND w.kind = 'bug' AND w.status != 'closed') AS open_bug_count
+             FROM test_cases tc
+            WHERE tc.story_id = ?
+            ORDER BY tc.priority ASC, tc.seq ASC`,
+        )
+          .bind(itemId)
+          .all()
+      : Promise.resolve({ results: [] }),
   ]);
 
   return json({
@@ -1055,6 +1090,8 @@ export async function getWorkItem(env: Env, who: Who, itemId: string): Promise<R
     attachments: attachmentsRes.results,
     work_logs: workLogsRes.results,
     activities: activitiesRes.results,
+    source_case: sourceCase,
+    linked_cases: linkedCasesRes.results,
   });
 }
 
@@ -1081,6 +1118,7 @@ export async function updateWorkItem(
     sprint_id?: string | null;
     sprint_ids?: string[];
     module_id?: string | null;
+    case_id?: string | null;
     label_ids?: string[];
     assignee_id?: string | null;
     estimate_hours?: number | null;

@@ -1617,3 +1617,203 @@ describe("Phase 3: work logs & dual-metric sprint burndown", () => {
     expect(todayPt.daily_spent).toBe(2);
   });
 });
+
+describe("Phase 4: lightweight test cases, sprint runs & bug linking", () => {
+  it("supports tests_enabled toggle, case CRUD, sprint sync, pass rate & failed-case bug linking", async () => {
+    let adminLogin = await api("/api/auth/login", {
+      method: "POST",
+      body: { username: "alice", password: "password123" },
+    });
+    if (adminLogin.status !== 200) {
+      adminLogin = await api("/api/auth/register", {
+        method: "POST",
+        body: { username: "alice", password: "password123", display_name: "Alice" },
+      });
+    }
+    expect([200, 201]).toContain(adminLogin.status);
+    const adminToken = adminLogin.json.token as string;
+
+    const createAndLogin = async (username: string, display_name: string) => {
+      const u = await api("/api/users", {
+        method: "POST",
+        token: adminToken,
+        body: { username, password: "password123", display_name },
+      });
+      expect(u.status).toBe(201);
+      const l = await api("/api/auth/login", {
+        method: "POST",
+        body: { username, password: "password123" },
+      });
+      expect(l.status).toBe(200);
+      return { id: u.json.user.id as string, token: l.json.token as string };
+    };
+
+    const qa = await createAndLogin("p4_qa", "P4 QA");
+    const viewer = await createAndLogin("p4_view", "P4 Viewer");
+
+    const proj = await api("/api/projects", {
+      method: "POST",
+      token: adminToken,
+      body: { key: "PH4", name: "Phase 4 Project" },
+    });
+    expect(proj.status).toBe(201);
+    expect(proj.json.project.tests_enabled).toBe(1);
+    const projectId = proj.json.project.id as string;
+
+    await api(`/api/projects/${projectId}/members`, { method: "POST", token: adminToken, body: { user_id: qa.id, role: "member" } });
+    await api(`/api/projects/${projectId}/members`, { method: "POST", token: adminToken, body: { user_id: viewer.id, role: "viewer" } });
+
+    // Toggle tests_enabled off and back on
+    const disableTests = await api(`/api/projects/${projectId}`, {
+      method: "PATCH",
+      token: adminToken,
+      body: { tests_enabled: false },
+    });
+    expect(disableTests.status).toBe(200);
+    expect(disableTests.json.project.tests_enabled).toBe(0);
+
+    const enableTests = await api(`/api/projects/${projectId}`, {
+      method: "PATCH",
+      token: adminToken,
+      body: { tests_enabled: true },
+    });
+    expect(enableTests.status).toBe(200);
+    expect(enableTests.json.project.tests_enabled).toBe(1);
+
+    // Module, Sprint, Story
+    const mod = await api(`/api/projects/${projectId}/modules`, {
+      method: "POST",
+      token: qa.token,
+      body: { name: "Checkout" },
+    });
+    const modId = mod.json.module.id as string;
+
+    const sp = await api(`/api/projects/${projectId}/sprints`, {
+      method: "POST",
+      token: adminToken,
+      body: { name: "Sprint P4", status: "active" },
+    });
+    const spId = sp.json.sprint.id as string;
+
+    const story = await api(`/api/projects/${projectId}/items`, {
+      method: "POST",
+      token: qa.token,
+      body: { kind: "story", title: "Apply coupon code", sprint_ids: [spId], module_id: modId },
+    });
+    const storyId = story.json.item.id as string;
+
+    // Viewer cannot create test case
+    expect(
+      (await api(`/api/projects/${projectId}/test-cases`, {
+        method: "POST",
+        token: viewer.token,
+        body: { title: "Forbidden case" },
+      })).status,
+    ).toBe(403);
+
+    // QA creates two cases linked to the story
+    const tc1 = await api(`/api/projects/${projectId}/test-cases`, {
+      method: "POST",
+      token: qa.token,
+      body: {
+        title: "Valid coupon applies 10% off",
+        story_id: storyId,
+        module_id: modId,
+        priority: "p0",
+        precondition: "User has items in cart",
+        steps: "1. Enter SAVE10\n2. Click Apply",
+        expected: "Total decreases by 10%",
+      },
+    });
+    expect(tc1.status).toBe(201);
+    expect(tc1.json.test_case.seq).toBe(1);
+    const tc1Id = tc1.json.test_case.id as string;
+
+    const tc2 = await api(`/api/projects/${projectId}/test-cases`, {
+      method: "POST",
+      token: qa.token,
+      body: { title: "Expired coupon shows error", story_id: storyId, priority: "p1" },
+    });
+    expect(tc2.status).toBe(201);
+    expect(tc2.json.test_case.seq).toBe(2);
+    const tc2Id = tc2.json.test_case.id as string;
+
+    // Duplicate case creates TC-3
+    const tc3 = await api(`/api/test-cases/${tc1Id}/duplicate`, { method: "POST", token: qa.token });
+    expect(tc3.status).toBe(201);
+    expect(tc3.json.test_case.seq).toBe(3);
+
+    // Sync sprint pulls all 3 story-linked cases idempotently
+    const sync1 = await api(`/api/sprints/${spId}/test-runs/sync`, { method: "POST", token: qa.token });
+    expect(sync1.status).toBe(200);
+    expect(sync1.json.added).toBe(3);
+    const sync2 = await api(`/api/sprints/${spId}/test-runs/sync`, { method: "POST", token: qa.token });
+    expect(sync2.json.added).toBe(0);
+
+    // Mark TC-1 failed with note, TC-2 passed
+    expect(
+      (await api(`/api/sprints/${spId}/test-runs/${tc1Id}`, {
+        method: "PATCH",
+        token: qa.token,
+        body: { status: "failed", note: "Discount rounded wrong" },
+      })).status,
+    ).toBe(200);
+    expect(
+      (await api(`/api/sprints/${spId}/test-runs/${tc2Id}`, {
+        method: "PATCH",
+        token: qa.token,
+        body: { status: "passed" },
+      })).status,
+    ).toBe(200);
+
+    const runs = await api(`/api/sprints/${spId}/test-runs`, { token: viewer.token });
+    expect(runs.status).toBe(200);
+    expect(runs.json.summary).toEqual({
+      total: 3,
+      untested: 1,
+      passed: 1,
+      failed: 1,
+      blocked: 0,
+      skipped: 0,
+      pass_rate: 50,
+    });
+
+    // File bug from failed TC-1 linked to story & case
+    const bug = await api(`/api/projects/${projectId}/items`, {
+      method: "POST",
+      token: qa.token,
+      body: {
+        kind: "bug",
+        title: "[Test Failed] TC-1 Valid coupon applies 10% off",
+        parent_id: storyId,
+        module_id: modId,
+        case_id: tc1Id,
+      },
+    });
+    expect(bug.status).toBe(201);
+    const bugId = bug.json.item.id as string;
+
+    // Bug detail exposes source_case
+    const bugDetail = await api(`/api/items/${bugId}`, { token: viewer.token });
+    expect(bugDetail.json.source_case.id).toBe(tc1Id);
+    expect(bugDetail.json.source_case.seq).toBe(1);
+
+    // Story detail exposes linked_cases with latest run status and open_bug_count
+    const storyDetail = await api(`/api/items/${storyId}`, { token: viewer.token });
+    expect(storyDetail.json.linked_cases).toHaveLength(3);
+    const lc1 = storyDetail.json.linked_cases.find((c: any) => c.id === tc1Id);
+    expect(lc1.latest_run_status).toBe("failed");
+    expect(lc1.open_bug_count).toBe(1);
+
+    // Test case detail lists derived bug
+    const tc1Detail = await api(`/api/test-cases/${tc1Id}`, { token: viewer.token });
+    expect(tc1Detail.json.bugs).toHaveLength(1);
+    expect(tc1Detail.json.bugs[0].id).toBe(bugId);
+
+    // Deleting TC-1 nulls bug.case_id without deleting the bug
+    expect((await api(`/api/test-cases/${tc1Id}`, { method: "DELETE", token: qa.token })).status).toBe(200);
+    const bugAfter = await api(`/api/items/${bugId}`, { token: viewer.token });
+    expect(bugAfter.status).toBe(200);
+    expect(bugAfter.json.source_case).toBeNull();
+  });
+});

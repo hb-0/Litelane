@@ -14,6 +14,7 @@ export interface ProjectRow {
   description: string;
   status: "active" | "archived";
   item_seq: number;
+  tests_enabled: number;
   created_by: string;
   created_at: number;
   updated_at: number;
@@ -32,7 +33,7 @@ export async function requireProjectAccess(
   minRole: ProjectRole = "viewer",
 ): Promise<ProjectAccess> {
   const project = await env.DB.prepare(
-    "SELECT id, key, name, description, status, item_seq, created_by, created_at, updated_at FROM projects WHERE id = ?",
+    "SELECT id, key, name, description, status, item_seq, tests_enabled, created_by, created_at, updated_at FROM projects WHERE id = ?",
   )
     .bind(projectId)
     .first<ProjectRow>();
@@ -125,6 +126,7 @@ export async function createProject(req: Request, env: Env, who: Who): Promise<R
         description,
         status: "active",
         item_seq: 0,
+        tests_enabled: 1,
         created_by: who.user,
         created_at: t,
         updated_at: t,
@@ -177,19 +179,28 @@ export async function getProject(env: Env, who: Who, projectId: string): Promise
 
 export async function updateProject(req: Request, env: Env, who: Who, projectId: string): Promise<Response> {
   const { project } = await requireProjectAccess(env, projectId, who, "owner");
-  const body = await readJson<{ name?: string; description?: string; status?: "active" | "archived" }>(req);
+  const body = await readJson<{
+    name?: string;
+    description?: string;
+    status?: "active" | "archived";
+    tests_enabled?: boolean;
+  }>(req);
 
   const name = body.name !== undefined ? body.name.trim() : project.name;
   if (!name || name.length > 80) fail("bad_request", "项目名称不能为空（最多 80 字）");
   const description = body.description !== undefined ? body.description.trim().slice(0, 2000) : project.description;
   const status = body.status === "archived" ? "archived" : body.status === "active" ? "active" : project.status;
+  const testsEnabled =
+    body.tests_enabled !== undefined ? (body.tests_enabled ? 1 : 0) : Number(project.tests_enabled ?? 1);
   const t = now();
 
-  await env.DB.prepare("UPDATE projects SET name = ?, description = ?, status = ?, updated_at = ? WHERE id = ?")
-    .bind(name, description, status, t, projectId)
+  await env.DB.prepare(
+    "UPDATE projects SET name = ?, description = ?, status = ?, tests_enabled = ?, updated_at = ? WHERE id = ?",
+  )
+    .bind(name, description, status, testsEnabled, t, projectId)
     .run();
 
-  return json({ project: { ...project, name, description, status, updated_at: t } });
+  return json({ project: { ...project, name, description, status, tests_enabled: testsEnabled, updated_at: t } });
 }
 
 export async function upsertProjectMember(req: Request, env: Env, who: Who, projectId: string): Promise<Response> {

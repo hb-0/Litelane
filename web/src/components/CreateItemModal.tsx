@@ -24,6 +24,10 @@ interface Props {
   initialKind: ItemKind;
   initialParent?: ParentRef | null;
   initialSprintId?: string | null;
+  initialTitle?: string;
+  initialDescription?: string;
+  initialModuleId?: string | null;
+  initialCaseId?: string | null;
   members: ProjectMember[];
   sprints: Sprint[];
   modules: ProjectModule[];
@@ -39,6 +43,10 @@ export const CreateItemModal: React.FC<Props> = ({
   initialKind,
   initialParent = null,
   initialSprintId = null,
+  initialTitle = "",
+  initialDescription = "",
+  initialModuleId = null,
+  initialCaseId = null,
   members,
   sprints,
   modules,
@@ -50,13 +58,13 @@ export const CreateItemModal: React.FC<Props> = ({
   const [kind, setKind] = useState<ItemKind>(initialKind);
   const [batchMode, setBatchMode] = useState(false);
   const [batchTitles, setBatchTitles] = useState("");
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
+  const [title, setTitle] = useState(initialTitle);
+  const [description, setDescription] = useState(initialDescription);
   const [priority, setPriority] = useState<Priority>("p2");
   const [severity, setSeverity] = useState<Severity>("normal");
   const [assigneeId, setAssigneeId] = useState("");
   const [sprintIds, setSprintIds] = useState<string[]>(initialSprintId ? [initialSprintId] : []);
-  const [moduleId, setModuleId] = useState("");
+  const [moduleId, setModuleId] = useState(initialModuleId ?? "");
   const [labelIds, setLabelIds] = useState<string[]>([]);
   const [parent, setParent] = useState<ParentRef | null>(initialParent ?? null);
   const [estimateHours, setEstimateHours] = useState("");
@@ -99,6 +107,7 @@ export const CreateItemModal: React.FC<Props> = ({
       assignee_id: assigneeId || null,
       ...(kind !== "bug" ? { sprint_ids: sprintIds } : {}),
       module_id: moduleId || null,
+      case_id: kind === "bug" ? initialCaseId : null,
       label_ids: labelIds,
       parent_id: kind === "story" ? null : parent?.id ?? null,
       estimate_hours: estimateHours === "" ? null : Number(estimateHours),
