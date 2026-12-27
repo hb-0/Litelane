@@ -45,6 +45,7 @@ const DICT = {
   newProject: { zh: "新建项目", en: "New Project" },
   memberAdmin: { zh: "成员管理", en: "Members" },
   storageAdmin: { zh: "存储管理", en: "Storage" },
+  webhookAdmin: { zh: "全局 Webhook", en: "Global Webhooks" },
   themeLight: { zh: "亮色", en: "Light" },
   themeDark: { zh: "暗色", en: "Dark" },
 
@@ -320,6 +321,15 @@ const DICT = {
     zh: "支持飞书、企业微信、钉钉、Slack 群机器人及通用 JSON 推送。",
     en: "Push project alerts to Feishu/Lark, WeCom, DingTalk, Slack, or generic JSON endpoints.",
   },
+  globalWebhookDesc: {
+    zh: "一次配置，对所有现有及新建项目自动生效（与项目专属 Webhook 同地址时会自动去重，不会重复推送）。",
+    en: "Applies automatically to all existing and future projects (deduplicated automatically if a project also configures the same URL).",
+  },
+  projectWebhookGlobalHint: {
+    zh: "当前已有全局 Webhook 对所有项目生效：",
+    en: "Active global webhooks already covering this project:",
+  },
+  projectWebhookGlobalUnit: { zh: "个（若只需推到研发大群，此处无需重复配置）", en: "active (no need to reconfigure here if using the global group)" },
   addWebhook: { zh: "添加 Webhook", en: "Add Webhook" },
   noWebhooks: { zh: "尚未配置 Webhook", en: "No webhooks configured" },
   webhookName: { zh: "名称", en: "Name" },

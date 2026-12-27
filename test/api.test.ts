@@ -951,6 +951,80 @@ describe("Phase 1: notifications, @mentions & webhooks", () => {
 
       const unreadOnly = await api("/api/notifications?unread_only=1", { token: bob.token });
       expect(unreadOnly.json.notifications).toHaveLength(0);
+
+      // 7. Global webhooks: admin-only, auto-applies to new projects, deduplicates identical URLs with project webhooks
+      expect(
+        (await api("/api/admin/webhooks", {
+          method: "POST",
+          token: bob.token,
+          body: { name: "Forbidden global", url: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=global123456" },
+        })).status,
+      ).toBe(403);
+
+      // Add a global webhook with the SAME URL as projectId's webhook -> should deduplicate (1 delivery, not 2)
+      const globalWhSame = await api("/api/admin/webhooks", {
+        method: "POST",
+        token: adminToken,
+        body: {
+          name: "Global R&D Group",
+          url: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=abcdef1234567890",
+          events: ["assigned", "bug_verify", "bug_reopen", "mention"],
+        },
+      });
+      expect(globalWhSame.status).toBe(201);
+      expect(globalWhSame.json.webhook.project_id).toBeNull();
+      const globalWhId = globalWhSame.json.webhook.id as string;
+
+      // Project webhook list reports global_enabled_count = 1
+      const projWhList = await api(`/api/projects/${projectId}/webhooks`, { token: adminToken });
+      expect(projWhList.status).toBe(200);
+      expect(projWhList.json.global_enabled_count).toBe(1);
+
+      // Test global webhook directly
+      const beforeGlobalTest = delivered.length;
+      const gTest = await api(`/api/webhooks/${globalWhId}/test`, { method: "POST", token: adminToken });
+      expect(gTest.status).toBe(200);
+      expect(gTest.json.ok).toBe(true);
+      expect(delivered.length).toBe(beforeGlobalTest + 1);
+
+      // Creating an assigned task in projectId (which has BOTH project & global webhook pointing to same URL) delivers ONLY ONCE
+      const beforeDedup = delivered.length;
+      expect(
+        (await api(`/api/projects/${projectId}/items`, {
+          method: "POST",
+          token: adminToken,
+          body: { kind: "task", title: "Dedup check", assignee_id: bob.id },
+        })).status,
+      ).toBe(201);
+      await vi.waitFor(() => expect(delivered.length).toBe(beforeDedup + 1));
+      await new Promise((r) => setTimeout(r, 30));
+      expect(delivered.length).toBe(beforeDedup + 1);
+
+      // Brand-new project with ZERO project webhooks automatically inherits the global webhook
+      const proj2 = await api("/api/projects", {
+        method: "POST",
+        token: adminToken,
+        body: { key: "NTF2", name: "Second Project" },
+      });
+      expect(proj2.status).toBe(201);
+      const proj2Id = proj2.json.project.id as string;
+      expect(
+        (await api(`/api/projects/${proj2Id}/members`, {
+          method: "POST",
+          token: adminToken,
+          body: { user_id: bob.id, role: "member" },
+        })).status,
+      ).toBe(200);
+
+      const beforeProj2 = delivered.length;
+      expect(
+        (await api(`/api/projects/${proj2Id}/items`, {
+          method: "POST",
+          token: adminToken,
+          body: { kind: "task", title: "Auto global delivery", assignee_id: bob.id },
+        })).status,
+      ).toBe(201);
+      await vi.waitFor(() => expect(delivered.length).toBe(beforeProj2 + 1));
     } finally {
       fetchSpy.mockRestore();
     }

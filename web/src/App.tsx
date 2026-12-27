@@ -9,6 +9,7 @@ import { KanbanView } from "./components/KanbanView";
 import { NotificationBell } from "./components/NotificationBell";
 import { ProjectSettingsModal } from "./components/ProjectSettingsModal";
 import { SprintsView } from "./components/SprintsView";
+import { WebhookManager } from "./components/WebhookManager";
 import { getInitialLang, persistLang, t, tDynamic } from "./i18n";
 import {
   STATUSES_BY_KIND,
@@ -30,6 +31,7 @@ type NavPage =
   | { type: "dashboard" }
   | { type: "admin_users" }
   | { type: "admin_storage" }
+  | { type: "admin_webhooks" }
   | { type: "project"; projectId: string };
 type ProjectTab = "sprints" | "stories" | "tasks" | "bugs" | "kanban";
 
@@ -498,6 +500,12 @@ export const App: React.FC = () => {
             >
               <span>{t(lang, "storageAdmin")}</span>
             </button>
+            <button
+              className={`nav-item ${page.type === "admin_webhooks" ? "active" : ""}`}
+              onClick={() => setPage({ type: "admin_webhooks" })}
+            >
+              <span>{t(lang, "webhookAdmin")}</span>
+            </button>
           </>
         )}
 
@@ -900,6 +908,23 @@ export const App: React.FC = () => {
             </div>
             <div className="content">
               <AdminStorageView lang={lang} />
+            </div>
+          </>
+        )}
+
+        {page.type === "admin_webhooks" && me.role === "admin" && (
+          <>
+            <div className="topbar">
+              <div className="topbar-title"><h1>{t(lang, "webhookAdmin")}</h1></div>
+              <NotificationBell
+                lang={lang}
+                unreadCount={unreadNotifs}
+                onUnreadCountChange={setUnreadNotifs}
+                onOpenNotification={(n) => void openNotificationTarget(n)}
+              />
+            </div>
+            <div className="content">
+              <WebhookManager lang={lang} scope="global" onToast={showToast} />
             </div>
           </>
         )}

@@ -39,8 +39,10 @@ import {
 } from "./routes/items";
 import {
   cleanupOldNotifications,
+  createGlobalWebhook,
   createProjectWebhook,
   deleteProjectWebhook,
+  listGlobalWebhooks,
   listNotifications,
   listProjectWebhooks,
   markNotificationsRead,
@@ -105,6 +107,8 @@ async function routeApi(req: Request, env: Env, url: URL, ctx?: ExecutionContext
   if (m === "GET" && p === "/api/notifications") return listNotifications(req, env, who);
   if (m === "POST" && p === "/api/notifications/read") return markNotificationsRead(req, env, who);
   if (m === "GET" && p === "/api/admin/storage") return getStorageInfo(env, who);
+  if (m === "GET" && p === "/api/admin/webhooks") return listGlobalWebhooks(env, who);
+  if (m === "POST" && p === "/api/admin/webhooks") return createGlobalWebhook(req, env, who);
 
   // Users
   if (m === "GET" && p === "/api/users") return listUsers(env, who);

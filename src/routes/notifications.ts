@@ -26,7 +26,7 @@ const WEBHOOK_TIMEOUT_MS = 5000;
 
 interface WebhookRow {
   id: string;
-  project_id: string;
+  project_id: string | null;
   name: string;
   url: string;
   provider: WebhookProvider;
@@ -454,14 +454,20 @@ async function dispatchProjectWebhooks(
 ): Promise<void> {
   if (events.length === 0) return;
   const rows = (
-    await env.DB.prepare("SELECT * FROM project_webhooks WHERE project_id = ? AND enabled = 1")
+    await env.DB.prepare(
+      `SELECT * FROM project_webhooks
+        WHERE (project_id = ? OR project_id IS NULL) AND enabled = 1
+        ORDER BY CASE WHEN project_id IS NOT NULL THEN 0 ELSE 1 END, created_at ASC`,
+    )
       .bind(projectId)
       .all<WebhookRow>()
   ).results;
   if (rows.length === 0) return;
 
   const jobs: Promise<unknown>[] = [];
+  const seenUrls = new Set<string>();
   for (const hook of rows) {
+    if (seenUrls.has(hook.url)) continue;
     const subscribed = new Set(
       hook.events
         .split(",")
@@ -470,6 +476,7 @@ async function dispatchProjectWebhooks(
     );
     const matchedEvent = events.find((ev) => subscribed.has(ev));
     if (matchedEvent) {
+      seenUrls.add(hook.url);
       jobs.push(deliverSingleWebhook(env, hook, { ...payload, event: matchedEvent }));
     }
   }
@@ -603,26 +610,18 @@ export async function cleanupOldNotifications(env: Env): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// Project Webhook CRUD & test endpoint
+// Global & Project Webhook CRUD & test endpoint
 // ---------------------------------------------------------------------------
 
-export async function listProjectWebhooks(env: Env, who: Who, projectId: string): Promise<Response> {
-  await requireProjectAccess(env, projectId, who, "owner");
-  const rows = (
-    await env.DB.prepare("SELECT * FROM project_webhooks WHERE project_id = ? ORDER BY created_at DESC")
-      .bind(projectId)
-      .all<WebhookRow>()
-  ).results;
-  return json({ webhooks: rows.map(serializeWebhook) });
-}
-
-export async function createProjectWebhook(req: Request, env: Env, who: Who, projectId: string): Promise<Response> {
-  await requireProjectAccess(env, projectId, who, "owner");
-  const countRow = await env.DB.prepare("SELECT COUNT(*) AS n FROM project_webhooks WHERE project_id = ?")
-    .bind(projectId)
-    .first<{ n: number }>();
+async function createWebhookForScope(req: Request, env: Env, projectId: string | null): Promise<Response> {
+  const countRow =
+    projectId === null
+      ? await env.DB.prepare("SELECT COUNT(*) AS n FROM project_webhooks WHERE project_id IS NULL").first<{ n: number }>()
+      : await env.DB.prepare("SELECT COUNT(*) AS n FROM project_webhooks WHERE project_id = ?")
+          .bind(projectId)
+          .first<{ n: number }>();
   if (Number(countRow?.n ?? 0) >= MAX_WEBHOOKS_PER_PROJECT) {
-    fail("bad_request", "单个项目最多配置 10 个 Webhook");
+    fail("bad_request", projectId === null ? "全局最多配置 10 个 Webhook" : "单个项目最多配置 10 个 Webhook");
   }
 
   const body = await readJson<{
@@ -663,10 +662,47 @@ export async function createProjectWebhook(req: Request, env: Env, who: Who, pro
   return json({ webhook: serializeWebhook(row!) }, 201);
 }
 
+export async function listGlobalWebhooks(env: Env, who: Who): Promise<Response> {
+  if (who.role !== "admin") fail("forbidden", "仅系统管理员可执行此操作");
+  const rows = (
+    await env.DB.prepare("SELECT * FROM project_webhooks WHERE project_id IS NULL ORDER BY created_at DESC")
+      .all<WebhookRow>()
+  ).results;
+  return json({ webhooks: rows.map(serializeWebhook) });
+}
+
+export async function createGlobalWebhook(req: Request, env: Env, who: Who): Promise<Response> {
+  if (who.role !== "admin") fail("forbidden", "仅系统管理员可执行此操作");
+  return createWebhookForScope(req, env, null);
+}
+
+export async function listProjectWebhooks(env: Env, who: Who, projectId: string): Promise<Response> {
+  await requireProjectAccess(env, projectId, who, "owner");
+  const [rowsRes, globalCountRow] = await Promise.all([
+    env.DB.prepare("SELECT * FROM project_webhooks WHERE project_id = ? ORDER BY created_at DESC")
+      .bind(projectId)
+      .all<WebhookRow>(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM project_webhooks WHERE project_id IS NULL AND enabled = 1").first<{ n: number }>(),
+  ]);
+  return json({
+    webhooks: rowsRes.results.map(serializeWebhook),
+    global_enabled_count: Number(globalCountRow?.n ?? 0),
+  });
+}
+
+export async function createProjectWebhook(req: Request, env: Env, who: Who, projectId: string): Promise<Response> {
+  await requireProjectAccess(env, projectId, who, "owner");
+  return createWebhookForScope(req, env, projectId);
+}
+
 export async function updateProjectWebhook(req: Request, env: Env, who: Who, webhookId: string): Promise<Response> {
   const existing = await env.DB.prepare("SELECT * FROM project_webhooks WHERE id = ?").bind(webhookId).first<WebhookRow>();
   if (!existing) fail("not_found", "Webhook 不存在");
-  await requireProjectAccess(env, existing.project_id, who, "owner");
+  if (existing.project_id === null) {
+    if (who.role !== "admin") fail("forbidden", "仅系统管理员可执行此操作");
+  } else {
+    await requireProjectAccess(env, existing.project_id, who, "owner");
+  }
 
   const body = await readJson<{
     name?: string;
@@ -719,9 +755,13 @@ export async function updateProjectWebhook(req: Request, env: Env, who: Who, web
 export async function deleteProjectWebhook(env: Env, who: Who, webhookId: string): Promise<Response> {
   const existing = await env.DB.prepare("SELECT project_id FROM project_webhooks WHERE id = ?")
     .bind(webhookId)
-    .first<{ project_id: string }>();
+    .first<{ project_id: string | null }>();
   if (!existing) fail("not_found", "Webhook 不存在");
-  await requireProjectAccess(env, existing.project_id, who, "owner");
+  if (existing.project_id === null) {
+    if (who.role !== "admin") fail("forbidden", "仅系统管理员可执行此操作");
+  } else {
+    await requireProjectAccess(env, existing.project_id, who, "owner");
+  }
 
   await env.DB.prepare("DELETE FROM project_webhooks WHERE id = ?").bind(webhookId).run();
   return json({ ok: true });
@@ -730,18 +770,32 @@ export async function deleteProjectWebhook(env: Env, who: Who, webhookId: string
 export async function testProjectWebhook(req: Request, env: Env, who: Who, webhookId: string): Promise<Response> {
   const existing = await env.DB.prepare("SELECT * FROM project_webhooks WHERE id = ?").bind(webhookId).first<WebhookRow>();
   if (!existing) fail("not_found", "Webhook 不存在");
-  const { project } = await requireProjectAccess(env, existing.project_id, who, "owner");
+
+  let projectId = "global";
+  let projectKey = "GLOBAL";
+  let projectName = "Litelane 全局";
+  if (existing.project_id === null) {
+    if (who.role !== "admin") fail("forbidden", "仅系统管理员可执行此操作");
+  } else {
+    const { project } = await requireProjectAccess(env, existing.project_id, who, "owner");
+    projectId = project.id;
+    projectKey = project.key;
+    projectName = project.name;
+  }
 
   const origin = new URL(req.url).origin;
   const result = await deliverSingleWebhook(env, existing, {
     event: "test",
-    projectId: project.id,
-    projectKey: project.key,
-    projectName: project.name,
-    itemCode: `${project.key}-TEST`,
+    projectId,
+    projectKey,
+    projectName,
+    itemCode: `${projectKey}-TEST`,
     itemTitle: "Litelane Webhook 连通性测试",
     actorName: who.display_name || who.username,
-    snippet: "如果你看到这条消息，说明该项目群机器人已配置成功。",
+    snippet:
+      existing.project_id === null
+        ? "如果你看到这条消息，说明全局群机器人已配置成功（对所有项目生效）。"
+        : "如果你看到这条消息，说明该项目群机器人已配置成功。",
     itemUrl: `${origin}/`,
   });
 

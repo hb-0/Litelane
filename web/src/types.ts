@@ -215,7 +215,7 @@ export interface NotificationItem {
 
 export interface ProjectWebhook {
   id: string;
-  project_id: string;
+  project_id: string | null;
   name: string;
   url_masked: string;
   provider: WebhookProvider;
