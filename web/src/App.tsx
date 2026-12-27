@@ -622,6 +622,14 @@ export const App: React.FC = () => {
   const storageTip = status
     ? `${t(lang, "storageMode")}\n${t(lang, status.storage_backend === "r2" ? "storageR2" : "storageDo")}`
     : "";
+  const langThemeControls = (
+    <>
+      <button type="button" className="btn btn-sm" onClick={toggleLang}>{lang === "zh" ? "EN" : "中文"}</button>
+      <button type="button" className="btn btn-sm" onClick={toggleTheme}>
+        {theme === "light" ? t(lang, "themeDark") : t(lang, "themeLight")}
+      </button>
+    </>
+  );
 
   return (
     <div className="shell">
@@ -701,10 +709,6 @@ export const App: React.FC = () => {
             <span className="badge badge-muted">{tDynamic(lang, "role", me.role)}</span>
           </div>
           <div className="sidebar-controls">
-            <button className="btn btn-xs" onClick={toggleLang}>{lang === "zh" ? "EN" : "中文"}</button>
-            <button className="btn btn-xs" onClick={toggleTheme}>
-              {theme === "light" ? t(lang, "themeDark") : t(lang, "themeLight")}
-            </button>
             <button className="btn btn-xs" onClick={openProfileModal}>{t(lang, "profile")}</button>
             <button className="btn btn-xs" onClick={() => setShowChangePassword(true)}>{t(lang, "changePassword")}</button>
             <button className="btn btn-xs btn-danger" onClick={handleLogout}>{t(lang, "signOut")}</button>
@@ -721,6 +725,7 @@ export const App: React.FC = () => {
                 <h1>{t(lang, "dashboard")}</h1>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                {langThemeControls}
                 <NotificationBell
                   lang={lang}
                   unreadCount={unreadNotifs}
@@ -1042,12 +1047,15 @@ export const App: React.FC = () => {
           <>
             <div className="topbar">
               <div className="topbar-title"><h1>{t(lang, "systemSettings")}</h1></div>
-              <NotificationBell
-                lang={lang}
-                unreadCount={unreadNotifs}
-                onUnreadCountChange={setUnreadNotifs}
-                onOpenNotification={(n) => void openNotificationTarget(n)}
-              />
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                {langThemeControls}
+                <NotificationBell
+                  lang={lang}
+                  unreadCount={unreadNotifs}
+                  onUnreadCountChange={setUnreadNotifs}
+                  onOpenNotification={(n) => void openNotificationTarget(n)}
+                />
+              </div>
             </div>
             <div className="tabs">
               {([
@@ -1083,6 +1091,7 @@ export const App: React.FC = () => {
                 )}
               </div>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                {langThemeControls}
                 <NotificationBell
                   lang={lang}
                   unreadCount={unreadNotifs}
