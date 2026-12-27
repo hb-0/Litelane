@@ -117,6 +117,9 @@ const ERROR_ZH_TO_EN: Record<string, string> = {
   "已解决的缺陷处于待复查只读状态，请先重新激活后再编辑": "Resolved bugs are read-only while awaiting verification; reopen first to edit",
   "已解决的缺陷仅项目负责人或系统管理员可转派复查人": "Only project owners or system administrators can reassign the verifier of a resolved bug",
   "所属迭代不存在或不属于当前项目": "Sprint not found in this project",
+  "所属迭代列表格式无效": "Invalid sprint IDs list",
+  "缺陷不支持直接设置迭代，其所属迭代由关联的需求或任务决定":
+    "Bugs cannot be assigned to sprints directly; their sprints follow their linked story or task",
   "指派人不是该项目成员": "Assignee is not a member of this project",
   "评论内容不能为空": "Comment body cannot be empty",
   "评论不存在": "Comment not found",

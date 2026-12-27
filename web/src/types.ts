@@ -52,6 +52,12 @@ export interface ProjectMember {
   disabled_at: number | null;
 }
 
+export interface SprintRef {
+  id: string;
+  name: string;
+  status: SprintStatus;
+}
+
 export interface Sprint {
   id: string;
   project_id: string;
@@ -81,6 +87,8 @@ export interface WorkItem {
   parent_id: string | null;
   sprint_id: string | null;
   sprint_name: string | null;
+  sprint_ids: string[];
+  sprints: SprintRef[];
   title: string;
   description: string;
   status: string;

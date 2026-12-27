@@ -177,7 +177,7 @@ describe("Litelane full workflow (R2 mode)", () => {
         kind: "task",
         title: "Build login page",
         parent_id: storyId,
-        sprint_id: sp1Id,
+        sprint_ids: [sp1Id, sp2Id],
         assignee_id: bobId,
         estimate_hours: 4,
         start_date: "2026-12-02",
@@ -188,6 +188,7 @@ describe("Litelane full workflow (R2 mode)", () => {
     expect(task.json.item.seq).toBe(2);
     expect(task.json.item.start_date).toBe("2026-12-02");
     expect(task.json.item.due_date).toBe("2026-12-10");
+    expect(task.json.item.sprint_ids).toEqual([sp1Id, sp2Id]);
     const taskId = task.json.item.id as string;
 
     // Reject due_date earlier than start_date on create & update
@@ -206,6 +207,20 @@ describe("Litelane full workflow (R2 mode)", () => {
       })).status,
     ).toBe(400);
 
+    // Bugs cannot set sprint_id / sprint_ids directly; sprints are inherited from parent Story/Task
+    expect(
+      (await api(`/api/projects/${projectId}/items`, {
+        method: "POST",
+        token: adminToken,
+        body: {
+          kind: "bug",
+          title: "Direct sprint rejected on bug",
+          parent_id: storyId,
+          sprint_id: sp1Id,
+        },
+      })).status,
+    ).toBe(400);
+
     const bug = await api(`/api/projects/${projectId}/items`, {
       method: "POST",
       token: adminToken,
@@ -213,7 +228,6 @@ describe("Litelane full workflow (R2 mode)", () => {
         kind: "bug",
         title: "Login button misaligned on mobile",
         parent_id: storyId,
-        sprint_id: sp1Id,
         priority: "p0",
         severity: "critical",
         assignee_id: bobId,
@@ -221,9 +235,19 @@ describe("Litelane full workflow (R2 mode)", () => {
     });
     expect(bug.status).toBe(201);
     expect(bug.json.item.seq).toBe(3);
+    expect(bug.json.item.sprint_ids).toEqual([sp1Id]);
     const bugId = bug.json.item.id as string;
 
-    // Bug linked to a Task (not only Story) + invalid parent hierarchy checks
+    // Direct sprint PATCH on bug is rejected
+    expect(
+      (await api(`/api/items/${bugId}`, {
+        method: "PATCH",
+        token: adminToken,
+        body: { sprint_ids: [sp2Id] },
+      })).status,
+    ).toBe(400);
+
+    // Bug linked to a multi-sprint Task inherits all of the Task's sprints
     const taskBug = await api(`/api/projects/${projectId}/items`, {
       method: "POST",
       token: adminToken,
@@ -231,11 +255,11 @@ describe("Litelane full workflow (R2 mode)", () => {
         kind: "bug",
         title: "Validation error missing on login page task",
         parent_id: taskId,
-        sprint_id: sp2Id,
         assignee_id: bobId,
       },
     });
     expect(taskBug.status).toBe(201);
+    expect(taskBug.json.item.sprint_ids).toEqual([sp1Id, sp2Id]);
     const taskBugId = taskBug.json.item.id as string;
 
     const taskDetail = await api(`/api/items/${taskId}`, { token: bobToken });
@@ -291,7 +315,7 @@ describe("Litelane full workflow (R2 mode)", () => {
     // Auto-routed back to reporter (Alice) for verification
     expect(moveBug.json.item.assignee_id).toBe(adminId);
 
-    // 9. Close Sprint 1 and roll over unfinished items (story & resolved-not-closed bug) to Sprint 2
+    // 9. Close Sprint 1 and roll over unfinished items (story) to Sprint 2 while keeping history in Sprint 1
     const closeSp1 = await api(`/api/sprints/${sp1Id}`, {
       method: "PATCH",
       token: bobToken,
@@ -299,8 +323,23 @@ describe("Litelane full workflow (R2 mode)", () => {
     });
     expect(closeSp1.status).toBe(200);
 
+    // Sprint 1 preserves historical membership for all 4 items (story, task, bug, taskBug)
+    const sp1Items = await api(`/api/projects/${projectId}/items?sprint_id=${sp1Id}`, { token: bobToken });
+    expect(sp1Items.json.items.map((x: any) => x.id).sort()).toEqual([bugId, storyId, taskBugId, taskId].sort());
+
+    // Sprint 2 now has rolled-over story + its inherited bug, plus multi-sprint task + its inherited taskBug
     const sp2Items = await api(`/api/projects/${projectId}/items?sprint_id=${sp2Id}`, { token: bobToken });
-    expect(sp2Items.json.items.map((x: any) => x.id).sort()).toEqual([bugId, storyId, taskBugId].sort());
+    expect(sp2Items.json.items.map((x: any) => x.id).sort()).toEqual([bugId, storyId, taskBugId, taskId].sort());
+
+    // Sprint list counts reflect multi-sprint membership & inherited bugs accurately
+    const sprintsList = await api(`/api/projects/${projectId}/sprints`, { token: bobToken });
+    expect(sprintsList.status).toBe(200);
+    const sp2Stats = sprintsList.json.sprints.find((s: any) => s.id === sp2Id);
+    expect(sp2Stats.total_items).toBe(4);
+    expect(sp2Stats.story_count).toBe(1);
+    expect(sp2Stats.task_count).toBe(1);
+    expect(sp2Stats.bug_count).toBe(2);
+    expect(sp2Stats.done_items).toBe(1);
 
     // Multi-kind remote picker search (story,task), prioritizing open items over done/closed
     const pickerAll = await api(
@@ -459,6 +498,34 @@ describe("Litelane full workflow (R2 mode)", () => {
     const bugStatsSp2 = await api(`/api/projects/${projectId}/bug-stats?sprint_id=${sp2Id}`, { token: bobToken });
     expect(bugStatsSp2.status).toBe(200);
     expect(bugStatsSp2.json.summary.total).toBe(2);
+
+    // Removing sp2 from task immediately removes sp2 from its linked taskBug as well
+    const updateTaskSprints = await api(`/api/items/${taskId}`, {
+      method: "PATCH",
+      token: bobToken,
+      body: { sprint_ids: [sp1Id] },
+    });
+    expect(updateTaskSprints.status).toBe(200);
+    expect(updateTaskSprints.json.item.sprint_ids).toEqual([sp1Id]);
+
+    const taskBugAfterTaskChange = await api(`/api/items/${taskBugId}`, { token: bobToken });
+    expect(taskBugAfterTaskChange.json.item.sprint_ids).toEqual([sp1Id]);
+
+    const bugStatsSp2After = await api(`/api/projects/${projectId}/bug-stats?sprint_id=${sp2Id}`, { token: bobToken });
+    expect(bugStatsSp2After.status).toBe(200);
+    expect(bugStatsSp2After.json.summary.total).toBe(1);
+
+    // Unlinked bug belongs to backlog
+    const orphanBug = await api(`/api/projects/${projectId}/items`, {
+      method: "POST",
+      token: adminToken,
+      body: { kind: "bug", title: "Standalone bug without parent" },
+    });
+    expect(orphanBug.status).toBe(201);
+    expect(orphanBug.json.item.sprint_ids).toEqual([]);
+    const backlogItems = await api(`/api/projects/${projectId}/items?sprint_id=backlog`, { token: bobToken });
+    expect(backlogItems.json.items.map((x: any) => x.id)).toEqual([orphanBug.json.item.id]);
+    expect((await api(`/api/items/${orphanBug.json.item.id}`, { method: "DELETE", token: adminToken })).status).toBe(200);
 
     // Storage info (admin)
     const storage = await api("/api/admin/storage", { token: adminToken });

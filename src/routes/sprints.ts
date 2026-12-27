@@ -22,19 +22,32 @@ export async function listSprints(env: Env, who: Who, projectId: string): Promis
   await requireProjectAccess(env, projectId, who, "viewer");
   const rows = (
     await env.DB.prepare(
-      `SELECT s.*,
-              (SELECT COUNT(*) FROM work_items w WHERE w.sprint_id = s.id) AS total_items,
-              (SELECT COUNT(*) FROM work_items w WHERE w.sprint_id = s.id AND w.status IN ('done', 'closed')) AS done_items,
-              (SELECT COUNT(*) FROM work_items w WHERE w.sprint_id = s.id AND w.kind = 'story') AS story_count,
-              (SELECT COUNT(*) FROM work_items w WHERE w.sprint_id = s.id AND w.kind = 'task') AS task_count,
-              (SELECT COUNT(*) FROM work_items w WHERE w.sprint_id = s.id AND w.kind = 'bug') AS bug_count,
-              (SELECT COALESCE(SUM(w.estimate_hours), 0) FROM work_items w WHERE w.sprint_id = s.id) AS total_hours,
-              (SELECT COALESCE(SUM(w.estimate_hours), 0) FROM work_items w WHERE w.sprint_id = s.id AND w.status IN ('done', 'closed')) AS done_hours
+      `WITH sprint_items AS (
+         SELECT ws.sprint_id, w.id, w.kind, w.status, w.estimate_hours
+           FROM work_item_sprints ws
+           JOIN work_items w ON w.id = ws.item_id
+          WHERE w.project_id = ? AND w.kind != 'bug'
+         UNION ALL
+         SELECT ws.sprint_id, b.id, b.kind, b.status, b.estimate_hours
+           FROM work_item_sprints ws
+           JOIN work_items b ON b.parent_id = ws.item_id
+          WHERE b.project_id = ? AND b.kind = 'bug'
+       )
+       SELECT s.*,
+              COUNT(si.id) AS total_items,
+              COALESCE(SUM(CASE WHEN si.status IN ('done', 'closed') THEN 1 ELSE 0 END), 0) AS done_items,
+              COALESCE(SUM(CASE WHEN si.kind = 'story' THEN 1 ELSE 0 END), 0) AS story_count,
+              COALESCE(SUM(CASE WHEN si.kind = 'task' THEN 1 ELSE 0 END), 0) AS task_count,
+              COALESCE(SUM(CASE WHEN si.kind = 'bug' THEN 1 ELSE 0 END), 0) AS bug_count,
+              COALESCE(SUM(si.estimate_hours), 0) AS total_hours,
+              COALESCE(SUM(CASE WHEN si.status IN ('done', 'closed') THEN si.estimate_hours ELSE 0 END), 0) AS done_hours
          FROM sprints s
+         LEFT JOIN sprint_items si ON si.sprint_id = s.id
         WHERE s.project_id = ?
+        GROUP BY s.id
         ORDER BY CASE s.status WHEN 'active' THEN 0 WHEN 'planned' THEN 1 ELSE 2 END, s.created_at DESC`,
     )
-      .bind(projectId)
+      .bind(projectId, projectId, projectId)
       .all()
   ).results;
 
@@ -123,7 +136,9 @@ export async function updateSprint(req: Request, env: Env, who: Who, sprintId: s
     ).bind(name, goal, nextStatus, startDate, endDate, t, sprintId),
   ];
 
-  // When closing an open sprint, optionally move unfinished work items to backlog or another open sprint.
+  // When closing an open sprint, optionally roll over unfinished non-bug work items.
+  // - move: keep historical membership in the closing sprint AND add to the target open sprint.
+  // - backlog: remove unfinished items from the closing sprint (returning to backlog if in no other sprint).
   if (existing.status !== "closed" && nextStatus === "closed") {
     if (body.unfinished_action === "move" && body.target_sprint_id) {
       const target = await env.DB.prepare(
@@ -134,14 +149,35 @@ export async function updateSprint(req: Request, env: Env, who: Who, sprintId: s
       if (!target) fail("bad_request", "目标迭代不存在或已关闭");
       stmts.push(
         env.DB.prepare(
-          "UPDATE work_items SET sprint_id = ?, updated_at = ? WHERE sprint_id = ? AND status NOT IN ('done', 'closed')",
+          `INSERT OR IGNORE INTO work_item_sprints (item_id, sprint_id, created_at)
+           SELECT ws.item_id, ?, ?
+             FROM work_item_sprints ws
+             JOIN work_items w ON w.id = ws.item_id
+            WHERE ws.sprint_id = ? AND w.kind != 'bug' AND w.status NOT IN ('done', 'closed')`,
         ).bind(target.id, t, sprintId),
+        env.DB.prepare(
+          `UPDATE work_items
+              SET updated_at = ?
+            WHERE id IN (SELECT item_id FROM work_item_sprints WHERE sprint_id = ?)
+              AND kind != 'bug' AND status NOT IN ('done', 'closed')`,
+        ).bind(t, sprintId),
       );
     } else if (body.unfinished_action === "backlog") {
       stmts.push(
         env.DB.prepare(
-          "UPDATE work_items SET sprint_id = NULL, updated_at = ? WHERE sprint_id = ? AND status NOT IN ('done', 'closed')",
-        ).bind(t, sprintId),
+          `DELETE FROM work_item_sprints
+            WHERE sprint_id = ?
+              AND item_id IN (
+                SELECT id FROM work_items
+                 WHERE project_id = ? AND kind != 'bug' AND status NOT IN ('done', 'closed')
+              )`,
+        ).bind(sprintId, existing.project_id),
+        env.DB.prepare(
+          `UPDATE work_items
+              SET sprint_id = (SELECT ws.sprint_id FROM work_item_sprints ws WHERE ws.item_id = work_items.id LIMIT 1),
+                  updated_at = ?
+            WHERE project_id = ? AND sprint_id = ? AND kind != 'bug' AND status NOT IN ('done', 'closed')`,
+        ).bind(t, existing.project_id, sprintId),
       );
     }
   }
@@ -166,7 +202,13 @@ export async function deleteSprint(env: Env, who: Who, sprintId: string): Promis
   await requireProjectAccess(env, existing.project_id, who, "owner");
 
   await env.DB.batch([
-    env.DB.prepare("UPDATE work_items SET sprint_id = NULL, updated_at = ? WHERE sprint_id = ?").bind(now(), sprintId),
+    env.DB.prepare("DELETE FROM work_item_sprints WHERE sprint_id = ?").bind(sprintId),
+    env.DB.prepare(
+      `UPDATE work_items
+          SET sprint_id = (SELECT ws.sprint_id FROM work_item_sprints ws WHERE ws.item_id = work_items.id LIMIT 1),
+              updated_at = ?
+        WHERE project_id = ? AND sprint_id = ?`,
+    ).bind(now(), existing.project_id, sprintId),
     env.DB.prepare("DELETE FROM sprints WHERE id = ?").bind(sprintId),
   ]);
   return json({ ok: true });

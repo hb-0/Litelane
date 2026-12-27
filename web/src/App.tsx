@@ -29,7 +29,7 @@ type NavPage =
   | { type: "admin_users" }
   | { type: "admin_storage" }
   | { type: "project"; projectId: string };
-type ProjectTab = "stories" | "sprints" | "tasks" | "bugs" | "kanban";
+type ProjectTab = "sprints" | "stories" | "tasks" | "bugs" | "kanban";
 
 function statusBadgeClass(status: string): string {
   if (status === "in_progress") return "badge-progress";
@@ -78,7 +78,7 @@ export const App: React.FC = () => {
   const [reportedKindTab, setReportedKindTab] = useState<"all" | ItemKind>("all");
 
   // Project view state
-  const [tab, setTab] = useState<ProjectTab>("stories");
+  const [tab, setTab] = useState<ProjectTab>("sprints");
   const [listViewMode, setListViewMode] = useState<"list" | "gantt">("list");
   const [bugViewMode, setBugViewMode] = useState<"list" | "stats">("list");
   const [statsRefreshKey, setStatsRefreshKey] = useState(0);
@@ -283,7 +283,7 @@ export const App: React.FC = () => {
       setShowNewProject(false);
       await loadProjects();
       setPage({ type: "project", projectId: res.project.id });
-      setTab("stories");
+      setTab("sprints");
     } catch (err: any) {
       setGlobalError(err?.message ?? "Create failed");
     }
@@ -450,6 +450,7 @@ export const App: React.FC = () => {
             className={`nav-item ${page.type === "project" && page.projectId === p.id ? "active" : ""}`}
             onClick={() => {
               setPage({ type: "project", projectId: p.id });
+              setTab("sprints");
               setSprintFilter("");
               setStatusFilter("open");
               setPriorityFilter("");
@@ -626,7 +627,10 @@ export const App: React.FC = () => {
                         key={p.id}
                         className="stat-card"
                         style={{ cursor: "pointer" }}
-                        onClick={() => setPage({ type: "project", projectId: p.id })}
+                        onClick={() => {
+                          setPage({ type: "project", projectId: p.id });
+                          setTab("sprints");
+                        }}
                       >
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
                           <strong>{p.name}</strong>
@@ -850,7 +854,7 @@ export const App: React.FC = () => {
             </div>
 
             <div className="tabs">
-              {(["stories", "sprints", "tasks", "bugs", "kanban"] as ProjectTab[]).map((tb) => (
+              {(["sprints", "stories", "tasks", "bugs", "kanban"] as ProjectTab[]).map((tb) => (
                 <button
                   key={tb}
                   className={`tab ${tab === tb ? "active" : ""}`}
@@ -1140,7 +1144,22 @@ export const App: React.FC = () => {
                               {listKind === "bug" && (
                                 <td className="muted">{it.reporter_name || it.reporter_username}</td>
                               )}
-                              <td className="muted">{it.sprint_name || t(lang, "backlog")}</td>
+                              <td>
+                                {it.sprints && it.sprints.length > 0 ? (
+                                  <div className="sprint-chips">
+                                    {it.sprints.map((sp) => (
+                                      <span
+                                        key={sp.id}
+                                        className={`sprint-chip ${sp.status === "closed" ? "closed" : ""}`}
+                                      >
+                                        {sp.name}
+                                      </span>
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <span className="muted">{t(lang, "backlog")}</span>
+                                )}
+                              </td>
                               <td className="muted">{formatTime(it.updated_at, lang)}</td>
                             </tr>
                           ))

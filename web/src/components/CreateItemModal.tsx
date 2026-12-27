@@ -3,6 +3,7 @@ import { apiFetch, uploadAttachmentFile } from "../api";
 import { t, tDynamic } from "../i18n";
 import type { ItemKind, Lang, ParentRef, Priority, ProjectMember, Severity, Sprint, WorkItem } from "../types";
 import { ParentPicker } from "./ParentPicker";
+import { SprintPicker } from "./SprintPicker";
 
 interface Props {
   lang: Lang;
@@ -33,7 +34,7 @@ export const CreateItemModal: React.FC<Props> = ({
   const [priority, setPriority] = useState<Priority>("p2");
   const [severity, setSeverity] = useState<Severity>("normal");
   const [assigneeId, setAssigneeId] = useState("");
-  const [sprintId, setSprintId] = useState(initialSprintId ?? "");
+  const [sprintIds, setSprintIds] = useState<string[]>(initialSprintId ? [initialSprintId] : []);
   const [parent, setParent] = useState<ParentRef | null>(initialParent ?? null);
   const [estimateHours, setEstimateHours] = useState("");
   const [startDate, setStartDate] = useState("");
@@ -80,7 +81,7 @@ export const CreateItemModal: React.FC<Props> = ({
           priority,
           severity: kind === "bug" ? severity : null,
           assignee_id: assigneeId || null,
-          sprint_id: sprintId || null,
+          ...(kind !== "bug" ? { sprint_ids: sprintIds } : {}),
           parent_id: kind === "story" ? null : parent?.id ?? null,
           estimate_hours: estimateHours === "" ? null : Number(estimateHours),
           start_date: kind === "bug" ? null : startDate || null,
@@ -172,27 +173,27 @@ export const CreateItemModal: React.FC<Props> = ({
                 ))}
               </select>
             </div>
-            <div className="field">
-              <label>{t(lang, "sprint")}</label>
-              <select className="select" value={sprintId} onChange={(e) => setSprintId(e.target.value)}>
-                <option value="">{t(lang, "backlog")}</option>
-                {sprints.filter((s) => s.status !== "closed").map((s) => (
-                  <option key={s.id} value={s.id}>{s.name}</option>
-                ))}
-              </select>
-            </div>
+            {kind === "bug" ? (
+              <div className="field">
+                <label>{t(lang, "severity")}</label>
+                <select className="select" value={severity} onChange={(e) => setSeverity(e.target.value as Severity)}>
+                  {(["blocker", "critical", "normal", "minor"] as Severity[]).map((sv) => (
+                    <option key={sv} value={sv}>{tDynamic(lang, "severity", sv)}</option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <div className="field">
+                <label>{t(lang, "sprint")}</label>
+                <SprintPicker
+                  lang={lang}
+                  sprints={sprints.filter((s) => s.status !== "closed")}
+                  value={sprintIds}
+                  onChange={setSprintIds}
+                />
+              </div>
+            )}
           </div>
-
-          {kind === "bug" && (
-            <div className="field">
-              <label>{t(lang, "severity")}</label>
-              <select className="select" value={severity} onChange={(e) => setSeverity(e.target.value as Severity)}>
-                {(["blocker", "critical", "normal", "minor"] as Severity[]).map((sv) => (
-                  <option key={sv} value={sv}>{tDynamic(lang, "severity", sv)}</option>
-                ))}
-              </select>
-            </div>
-          )}
 
           {kind !== "story" && (
             <div className="field">
@@ -204,6 +205,7 @@ export const CreateItemModal: React.FC<Props> = ({
                 value={parent}
                 onChange={setParent}
               />
+              {kind === "bug" && <span className="field-hint">{t(lang, "bugSprintInheritedHint")}</span>}
             </div>
           )}
 

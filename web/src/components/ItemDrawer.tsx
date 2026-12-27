@@ -17,6 +17,7 @@ import {
   type WorkItemDetail,
 } from "../types";
 import { ParentPicker } from "./ParentPicker";
+import { SprintPicker } from "./SprintPicker";
 
 interface Props {
   lang: Lang;
@@ -314,6 +315,12 @@ export const ItemDrawer: React.FC<Props> = ({
       const d = JSON.parse(act.detail);
       if (act.action === "status" && Array.isArray(d.status)) {
         return `${tDynamic(lang, "status", d.status[0])} → ${tDynamic(lang, "status", d.status[1])}`;
+      }
+      if (act.action === "sprint" && Array.isArray(d.sprint_ids)) {
+        const nextIds = Array.isArray(d.sprint_ids[1]) ? (d.sprint_ids[1] as string[]) : [];
+        if (nextIds.length === 0) return t(lang, "backlog");
+        const nameMap = new Map(sprints.map((s) => [s.id, s.name]));
+        return nextIds.map((id) => nameMap.get(id) ?? id).join(", ");
       }
       if (act.action === "attach" && d.filename) return d.filename;
       if (act.action === "comment" && d.preview) return `"${d.preview}"`;
@@ -778,20 +785,35 @@ export const ItemDrawer: React.FC<Props> = ({
                 </select>
               </div>
 
-              <div className="field">
-                <label>{t(lang, "sprint")}</label>
-                <select
-                  className="select"
-                  disabled={!canEditFields}
-                  value={item.sprint_id ?? ""}
-                  onChange={(e) => patchItem({ sprint_id: e.target.value || null })}
-                >
-                  <option value="">{t(lang, "backlog")}</option>
-                  {sprints.map((sp) => (
-                    <option key={sp.id} value={sp.id}>{sp.name}</option>
-                  ))}
-                </select>
-              </div>
+              {item.kind !== "bug" ? (
+                <div className="field">
+                  <label>{t(lang, "sprint")}</label>
+                  <SprintPicker
+                    lang={lang}
+                    sprints={sprints}
+                    value={item.sprint_ids ?? []}
+                    disabled={!canEditFields}
+                    align="right"
+                    onChange={(nextIds) => void patchItem({ sprint_ids: nextIds })}
+                  />
+                </div>
+              ) : (
+                <div className="field">
+                  <label>{t(lang, "sprint")}</label>
+                  {item.sprints && item.sprints.length > 0 ? (
+                    <div className="sprint-chips">
+                      {item.sprints.map((sp) => (
+                        <span key={sp.id} className={`sprint-chip ${sp.status === "closed" ? "closed" : ""}`}>
+                          {sp.name}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="muted">{t(lang, "backlog")}</div>
+                  )}
+                  <span className="field-hint">{t(lang, "bugSprintInheritedHint")}</span>
+                </div>
+              )}
 
               {item.kind !== "story" && (
                 <div className="field">

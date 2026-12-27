@@ -21,7 +21,7 @@ export function persistLang(lang: Lang) {
 const DICT = {
   // Brand & Auth
   appName: { zh: "Litelane 项目管理", en: "Litelane" },
-  appTagline: { zh: "轻量级研发项目管理（需求 · 迭代 · 任务 · Bug · 看板）", en: "Lightweight R&D Project Management" },
+  appTagline: { zh: "轻量级研发项目管理（迭代 · 需求 · 任务 · Bug · 看板）", en: "Lightweight R&D Project Management" },
   initAdminTitle: { zh: "初始化首个管理员账号", en: "Initialize Administrator Account" },
   initAdminHint: { zh: "首次部署 Litelane，请创建系统管理员账号以开始使用。", en: "First-time setup: create the initial system administrator account." },
   signIn: { zh: "登录", en: "Sign In" },
@@ -148,8 +148,17 @@ const DICT = {
   startSprint: { zh: "开始迭代", en: "Start Sprint" },
   closeSprint: { zh: "结束迭代", en: "Close Sprint" },
   closeSprintTitle: { zh: "结束迭代处理未完成工作项", en: "Close Sprint & Handle Unfinished Items" },
-  moveToBacklog: { zh: "将未完成项退回待办池（Backlog）", en: "Move unfinished items back to Backlog" },
-  moveToSprint: { zh: "顺延到其他未关闭迭代", en: "Move unfinished items to another open sprint" },
+  moveToBacklog: {
+    zh: "从本迭代移出未完成项（无其他迭代时退回待办池）",
+    en: "Remove unfinished items from this sprint (return to Backlog if in no other sprint)",
+  },
+  moveToSprint: {
+    zh: "顺延到其他未关闭迭代（保留本迭代历史记录）",
+    en: "Roll over unfinished items to another open sprint (keep history here)",
+  },
+  selectSprintsPlaceholder: { zh: "待办池（点击选择迭代，可多选）", en: "Backlog (select one or more sprints)" },
+  bugSprintInheritedHint: { zh: "由关联的需求或任务自动继承", en: "Inherited from linked Story or Task" },
+  noSprints: { zh: "暂无迭代", en: "No sprints yet" },
   viewBoard: { zh: "查看看板", en: "Open Board" },
   backlog: { zh: "待办池 (Backlog)", en: "Backlog" },
 

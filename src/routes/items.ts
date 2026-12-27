@@ -17,6 +17,7 @@ import {
   kanbanColumnToStatus,
   type ItemKind,
   type KanbanColumn,
+  type SprintStatus,
 } from "../domain";
 import type { Env } from "../env";
 import { fail, json, newId, now, readJson } from "../http";
@@ -46,6 +47,14 @@ interface WorkItemRow {
   closed_at: number | null;
 }
 
+interface SprintRef {
+  id: string;
+  name: string;
+  status: SprintStatus;
+}
+
+const EFFECTIVE_SPRINT_OWNER = "CASE WHEN w.kind = 'bug' THEN w.parent_id ELSE w.id END";
+
 const ITEM_SELECT = `
   SELECT w.*,
          p.key AS project_key,
@@ -54,7 +63,13 @@ const ITEM_SELECT = `
          u1.display_name AS assignee_name,
          u2.username AS reporter_username,
          u2.display_name AS reporter_name,
-         sp.name AS sprint_name,
+         COALESCE(
+           (SELECT json_group_array(json_object('id', s.id, 'name', s.name, 'status', s.status, 'created_at', s.created_at))
+              FROM work_item_sprints ws
+              JOIN sprints s ON s.id = ws.sprint_id
+             WHERE ws.item_id = ${EFFECTIVE_SPRINT_OWNER}),
+           '[]'
+         ) AS sprints_json,
          (SELECT COUNT(*) FROM comments c WHERE c.item_id = w.id AND c.deleted_at IS NULL) AS comment_count,
          (SELECT COUNT(*) FROM attachments a WHERE a.item_id = w.id AND a.deleted_at IS NULL) AS attachment_count,
          (SELECT COUNT(*) FROM work_items ch WHERE ch.parent_id = w.id) AS child_count
@@ -62,8 +77,84 @@ const ITEM_SELECT = `
     JOIN projects p ON p.id = w.project_id
     LEFT JOIN users u1 ON u1.id = w.assignee_id
     JOIN users u2 ON u2.id = w.reporter_id
-    LEFT JOIN sprints sp ON sp.id = w.sprint_id
 `;
+
+function sprintStatusRank(status: string): number {
+  return status === "active" ? 0 : status === "planned" ? 1 : 2;
+}
+
+function hydrateWorkItem<T extends Record<string, unknown>>(row: T | null): T | null {
+  if (!row) return null;
+  let sprints: SprintRef[] = [];
+  const raw = row.sprints_json;
+  if (typeof raw === "string" && raw) {
+    try {
+      const parsed = JSON.parse(raw) as Array<{ id?: string; name?: string; status?: SprintStatus; created_at?: number }>;
+      if (Array.isArray(parsed)) {
+        sprints = parsed
+          .filter((s): s is { id: string; name: string; status: SprintStatus; created_at?: number } => Boolean(s && s.id && s.name))
+          .sort(
+            (a, b) =>
+              sprintStatusRank(a.status) - sprintStatusRank(b.status) ||
+              Number(b.created_at ?? 0) - Number(a.created_at ?? 0),
+          )
+          .map(({ id, name, status }) => ({ id, name, status }));
+      }
+    } catch {}
+  }
+  const copy: Record<string, unknown> = { ...row };
+  delete copy.sprints_json;
+  copy.sprints = sprints;
+  copy.sprint_ids = sprints.map((s) => s.id);
+  copy.sprint_id = sprints[0]?.id ?? null;
+  copy.sprint_name = sprints.length > 0 ? sprints.map((s) => s.name).join(", ") : null;
+  return copy as T;
+}
+
+function parseSprintIdsInput(body: { sprint_ids?: unknown; sprint_id?: unknown }): string[] | undefined {
+  if (body.sprint_ids !== undefined) {
+    if (!Array.isArray(body.sprint_ids)) {
+      fail("bad_request", "所属迭代列表格式无效");
+    }
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const v of body.sprint_ids) {
+      if (typeof v !== "string") fail("bad_request", "所属迭代列表格式无效");
+      const trimmed = v.trim();
+      if (trimmed && !seen.has(trimmed)) {
+        seen.add(trimmed);
+        out.push(trimmed);
+      }
+    }
+    return out;
+  }
+  if (body.sprint_id !== undefined) {
+    if (body.sprint_id === null || body.sprint_id === "") return [];
+    if (typeof body.sprint_id !== "string") fail("bad_request", "所属迭代列表格式无效");
+    const trimmed = body.sprint_id.trim();
+    return trimmed ? [trimmed] : [];
+  }
+  return undefined;
+}
+
+async function verifyProjectSprints(env: Env, projectId: string, sprintIds: string[]): Promise<void> {
+  if (sprintIds.length === 0) return;
+  const placeholders = sprintIds.map(() => "?").join(", ");
+  const res = await env.DB.prepare(
+    `SELECT id FROM sprints WHERE project_id = ? AND id IN (${placeholders})`,
+  )
+    .bind(projectId, ...sprintIds)
+    .all<{ id: string }>();
+  if (res.results.length !== sprintIds.length) {
+    fail("bad_request", "所属迭代不存在或不属于当前项目");
+  }
+}
+
+function sameStringSet(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  const setA = new Set(a);
+  return b.every((x) => setA.has(x));
+}
 
 async function isProjectMemberOrAdmin(env: Env, projectId: string, userId: string): Promise<boolean> {
   const row = await env.DB.prepare(
@@ -211,9 +302,9 @@ export async function getDashboard(env: Env, who: Who): Promise<Response> {
       pending_verify_bugs: pendingVerifyBugs,
       total_open: openStories + openTasks + openBugs + pendingVerifyBugs,
     },
-    assigned_to_me: assignedRes.results,
-    pending_verify_bugs: pendingVerifyRes.results,
-    reported_by_me: reportedRes.results,
+    assigned_to_me: assignedRes.results.map((r) => hydrateWorkItem(r as Record<string, unknown>)),
+    pending_verify_bugs: pendingVerifyRes.results.map((r) => hydrateWorkItem(r as Record<string, unknown>)),
+    reported_by_me: reportedRes.results.map((r) => hydrateWorkItem(r as Record<string, unknown>)),
     recent_activities: activitiesRes.results,
   });
 }
@@ -258,9 +349,9 @@ export async function listProjectItems(req: Request, env: Env, who: Who, project
   }
   if (sprintId) {
     if (sprintId === "backlog") {
-      where.push("w.sprint_id IS NULL");
+      where.push(`NOT EXISTS (SELECT 1 FROM work_item_sprints ws WHERE ws.item_id = ${EFFECTIVE_SPRINT_OWNER})`);
     } else {
-      where.push("w.sprint_id = ?");
+      where.push(`EXISTS (SELECT 1 FROM work_item_sprints ws WHERE ws.item_id = ${EFFECTIVE_SPRINT_OWNER} AND ws.sprint_id = ?)`);
       args.push(sprintId);
     }
   }
@@ -307,7 +398,10 @@ export async function listProjectItems(req: Request, env: Env, who: Who, project
     env.DB.prepare(`SELECT COUNT(*) AS n FROM work_items w WHERE ${whereSql}`).bind(...args).first<{ n: number }>(),
   ]);
 
-  return json({ items: itemsRes.results, total: Number(countRow?.n ?? 0) });
+  return json({
+    items: itemsRes.results.map((r) => hydrateWorkItem(r as Record<string, unknown>)),
+    total: Number(countRow?.n ?? 0),
+  });
 }
 
 export async function getBugStats(req: Request, env: Env, who: Who, projectId: string): Promise<Response> {
@@ -319,9 +413,9 @@ export async function getBugStats(req: Request, env: Env, who: Who, projectId: s
   const args: unknown[] = [projectId];
   if (sprintId) {
     if (sprintId === "backlog") {
-      where.push("w.sprint_id IS NULL");
+      where.push("NOT EXISTS (SELECT 1 FROM work_item_sprints ws WHERE ws.item_id = w.parent_id)");
     } else {
-      where.push("w.sprint_id = ?");
+      where.push("EXISTS (SELECT 1 FROM work_item_sprints ws WHERE ws.item_id = w.parent_id AND ws.sprint_id = ?)");
       args.push(sprintId);
     }
   }
@@ -469,6 +563,7 @@ export async function createWorkItem(req: Request, env: Env, who: Who, projectId
     severity?: string | null;
     parent_id?: string | null;
     sprint_id?: string | null;
+    sprint_ids?: string[];
     assignee_id?: string | null;
     estimate_hours?: number | null;
     start_date?: string | null;
@@ -498,13 +593,17 @@ export async function createWorkItem(req: Request, env: Env, who: Who, projectId
     await verifyParentItem(env, projectId, kind, parentId);
   }
 
-  const sprintId = body.sprint_id ? body.sprint_id.trim() : null;
-  if (sprintId) {
-    const sp = await env.DB.prepare("SELECT id FROM sprints WHERE id = ? AND project_id = ?")
-      .bind(sprintId, projectId)
-      .first();
-    if (!sp) fail("bad_request", "所属迭代不存在或不属于当前项目");
+  const requestedSprintIds = parseSprintIdsInput(body) ?? [];
+  let sprintIds: string[] = [];
+  if (kind === "bug") {
+    if (requestedSprintIds.length > 0) {
+      fail("bad_request", "缺陷不支持直接设置迭代，其所属迭代由关联的需求或任务决定");
+    }
+  } else {
+    sprintIds = requestedSprintIds;
+    await verifyProjectSprints(env, projectId, sprintIds);
   }
+  const primarySprintId = sprintIds[0] ?? null;
 
   const assigneeId = body.assignee_id ? body.assignee_id.trim() : null;
   if (assigneeId) {
@@ -554,7 +653,7 @@ export async function createWorkItem(req: Request, env: Env, who: Who, projectId
       seqRow.item_seq,
       kind,
       parentId,
-      sprintId,
+      primarySprintId,
       title,
       description,
       status,
@@ -575,6 +674,16 @@ export async function createWorkItem(req: Request, env: Env, who: Who, projectId
     ).bind(projectId, id, who.user, JSON.stringify({ kind, status, priority }), t),
   ];
 
+  for (const spId of sprintIds) {
+    stmts.push(
+      env.DB.prepare("INSERT OR IGNORE INTO work_item_sprints (item_id, sprint_id, created_at) VALUES (?, ?, ?)").bind(
+        id,
+        spId,
+        t,
+      ),
+    );
+  }
+
   if (Array.isArray(body.attachment_ids) && body.attachment_ids.length > 0) {
     for (const attId of body.attachment_ids.slice(0, 20)) {
       if (typeof attId === "string" && attId) {
@@ -588,7 +697,7 @@ export async function createWorkItem(req: Request, env: Env, who: Who, projectId
   }
 
   await env.DB.batch(stmts);
-  const item = await env.DB.prepare(`${ITEM_SELECT} WHERE w.id = ?`).bind(id).first();
+  const item = hydrateWorkItem(await env.DB.prepare(`${ITEM_SELECT} WHERE w.id = ?`).bind(id).first<Record<string, unknown>>());
   return json({ item }, 201);
 }
 
@@ -636,9 +745,9 @@ export async function getWorkItem(env: Env, who: Who, itemId: string): Promise<R
   ]);
 
   return json({
-    item,
+    item: hydrateWorkItem(item),
     parent,
-    children: childrenRes.results,
+    children: childrenRes.results.map((r) => hydrateWorkItem(r as Record<string, unknown>)),
     comments: commentsRes.results,
     attachments: attachmentsRes.results,
     activities: activitiesRes.results,
@@ -660,6 +769,7 @@ export async function updateWorkItem(req: Request, env: Env, who: Who, itemId: s
     resolution?: string | null;
     parent_id?: string | null;
     sprint_id?: string | null;
+    sprint_ids?: string[];
     assignee_id?: string | null;
     estimate_hours?: number | null;
     start_date?: string | null;
@@ -683,6 +793,11 @@ export async function updateWorkItem(req: Request, env: Env, who: Who, itemId: s
     status = body.status;
   }
 
+  const parsedSprintIds = parseSprintIdsInput(body);
+  if (existing.kind === "bug" && parsedSprintIds !== undefined && parsedSprintIds.length > 0) {
+    fail("bad_request", "缺陷不支持直接设置迭代，其所属迭代由关联的需求或任务决定");
+  }
+
   // Enforce bug verification permissions & read-only lock while resolved/closed.
   let isWithdrawResolve = false;
   if (existing.kind === "bug") {
@@ -702,7 +817,6 @@ export async function updateWorkItem(req: Request, env: Env, who: Who, itemId: s
         (body.priority !== undefined && body.priority !== existing.priority) ||
         (body.severity !== undefined && (body.severity || null) !== existing.severity) ||
         (body.parent_id !== undefined && (body.parent_id ? body.parent_id.trim() : null) !== existing.parent_id) ||
-        (body.sprint_id !== undefined && (body.sprint_id ? body.sprint_id.trim() : null) !== existing.sprint_id) ||
         (body.estimate_hours !== undefined && body.estimate_hours !== existing.estimate_hours) ||
         (body.start_date !== undefined && (body.start_date ? body.start_date.trim() : null) !== existing.start_date) ||
         (body.due_date !== undefined && (body.due_date ? body.due_date.trim() : null) !== existing.due_date);
@@ -775,16 +889,23 @@ export async function updateWorkItem(req: Request, env: Env, who: Who, itemId: s
     }
   }
 
-  let sprintId = existing.sprint_id;
-  if (body.sprint_id !== undefined) {
-    sprintId = body.sprint_id ? body.sprint_id.trim() : null;
-    if (sprintId) {
-      const sp = await env.DB.prepare("SELECT id FROM sprints WHERE id = ? AND project_id = ?")
-        .bind(sprintId, existing.project_id)
-        .first();
-      if (!sp) fail("bad_request", "所属迭代不存在或不属于当前项目");
+  let existingSprintIds: string[] = [];
+  let nextSprintIds: string[] = [];
+  let sprintsChanged = false;
+  if (existing.kind !== "bug") {
+    const curSpRes = await env.DB.prepare("SELECT sprint_id FROM work_item_sprints WHERE item_id = ?")
+      .bind(itemId)
+      .all<{ sprint_id: string }>();
+    existingSprintIds = curSpRes.results.map((r) => r.sprint_id);
+    if (parsedSprintIds !== undefined) {
+      await verifyProjectSprints(env, existing.project_id, parsedSprintIds);
+      nextSprintIds = parsedSprintIds;
+      sprintsChanged = !sameStringSet(existingSprintIds, nextSprintIds);
+    } else {
+      nextSprintIds = existingSprintIds;
     }
   }
+  const sprintId = existing.kind === "bug" ? null : nextSprintIds[0] ?? null;
 
   let assigneeId = existing.assignee_id;
   if (body.assignee_id !== undefined) {
@@ -840,7 +961,7 @@ export async function updateWorkItem(req: Request, env: Env, who: Who, itemId: s
   const changes: Record<string, [unknown, unknown]> = {};
   if (status !== existing.status) changes.status = [existing.status, status];
   if (assigneeId !== existing.assignee_id) changes.assignee_id = [existing.assignee_id, assigneeId];
-  if (sprintId !== existing.sprint_id) changes.sprint_id = [existing.sprint_id, sprintId];
+  if (sprintsChanged) changes.sprint_ids = [existingSprintIds, nextSprintIds];
   if (priority !== existing.priority) changes.priority = [existing.priority, priority];
   if (severity !== existing.severity) changes.severity = [existing.severity, severity];
   if (resolution !== existing.resolution) changes.resolution = [existing.resolution, resolution];
@@ -876,6 +997,19 @@ export async function updateWorkItem(req: Request, env: Env, who: Who, itemId: s
     ),
   ];
 
+  if (sprintsChanged) {
+    stmts.push(env.DB.prepare("DELETE FROM work_item_sprints WHERE item_id = ?").bind(itemId));
+    for (const spId of nextSprintIds) {
+      stmts.push(
+        env.DB.prepare("INSERT OR IGNORE INTO work_item_sprints (item_id, sprint_id, created_at) VALUES (?, ?, ?)").bind(
+          itemId,
+          spId,
+          t,
+        ),
+      );
+    }
+  }
+
   const keys = Object.keys(changes);
   if (keys.length > 0 || description !== existing.description) {
     const action =
@@ -883,7 +1017,7 @@ export async function updateWorkItem(req: Request, env: Env, who: Who, itemId: s
         ? "status"
         : keys.length === 1 && keys[0] === "assignee_id"
           ? "assign"
-          : keys.length === 1 && keys[0] === "sprint_id"
+          : keys.length === 1 && keys[0] === "sprint_ids"
             ? "sprint"
             : "update";
     const detail = keys.length > 0 ? changes : { description: "updated" };
@@ -895,7 +1029,7 @@ export async function updateWorkItem(req: Request, env: Env, who: Who, itemId: s
   }
 
   await env.DB.batch(stmts);
-  const item = await env.DB.prepare(`${ITEM_SELECT} WHERE w.id = ?`).bind(itemId).first();
+  const item = hydrateWorkItem(await env.DB.prepare(`${ITEM_SELECT} WHERE w.id = ?`).bind(itemId).first<Record<string, unknown>>());
   return json({ item });
 }
 
