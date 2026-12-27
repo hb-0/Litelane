@@ -23,6 +23,8 @@ export interface PublicUser {
   username: string;
   display_name: string;
   email: string;
+  phone: string;
+  im_user_id: string;
   role: SystemRole;
   disabled_at: number | null;
   created_at: number;
@@ -60,6 +62,28 @@ export function validPassword(s: unknown): s is string {
   return typeof s === "string" && s.length >= 6 && s.length <= 128;
 }
 
+export function normalizePhone(raw: unknown): string {
+  if (raw === undefined || raw === null) return "";
+  if (typeof raw !== "string") fail("bad_request", "手机号格式无效");
+  const cleaned = raw.trim().replace(/[\s-]+/g, "");
+  if (!cleaned) return "";
+  if (!/^\+?\d{5,20}$/.test(cleaned)) {
+    fail("bad_request", "手机号格式无效");
+  }
+  return cleaned;
+}
+
+export function normalizeImUserId(raw: unknown): string {
+  if (raw === undefined || raw === null) return "";
+  if (typeof raw !== "string") fail("bad_request", "IM 成员 ID 格式无效");
+  const cleaned = raw.trim();
+  if (!cleaned) return "";
+  if (cleaned.length > 64 || /[\s<>]/.test(cleaned)) {
+    fail("bad_request", "IM 成员 ID 格式无效");
+  }
+  return cleaned;
+}
+
 export function parseCookie(req: Request, name: string): string | null {
   const raw = req.headers.get("Cookie");
   if (!raw) return null;
@@ -87,6 +111,8 @@ function toPublic(r: UserRow): PublicUser {
     username: r.username,
     display_name: r.display_name,
     email: r.email,
+    phone: r.phone ?? "",
+    im_user_id: r.im_user_id ?? "",
     role: r.role,
     disabled_at: r.disabled_at,
     created_at: r.created_at,
@@ -159,7 +185,17 @@ export async function registerUser(req: Request, env: Env): Promise<Response> {
   const token = await createSession(env, id);
   return json(
     {
-      user: { id, username, display_name: displayName, email, role, disabled_at: null, created_at: t },
+      user: {
+        id,
+        username,
+        display_name: displayName,
+        email,
+        phone: "",
+        im_user_id: "",
+        role,
+        disabled_at: null,
+        created_at: t,
+      },
       token,
     },
     201,
@@ -177,7 +213,7 @@ export async function loginUser(req: Request, env: Env): Promise<Response> {
   }
 
   const row = await env.DB.prepare(
-    "SELECT id, username, display_name, email, password_hash, role, disabled_at, created_at FROM users WHERE username = ?",
+    "SELECT id, username, display_name, email, phone, im_user_id, password_hash, role, disabled_at, created_at FROM users WHERE username = ?",
   )
     .bind(username)
     .first<UserRow>();
@@ -255,7 +291,7 @@ export async function logoutUser(req: Request, env: Env, who: Who): Promise<Resp
 
 export async function getMe(env: Env, who: Who): Promise<Response> {
   const row = await env.DB.prepare(
-    "SELECT id, username, display_name, email, role, disabled_at, created_at FROM users WHERE id = ?",
+    "SELECT id, username, display_name, email, phone, im_user_id, role, disabled_at, created_at FROM users WHERE id = ?",
   )
     .bind(who.user)
     .first<PublicUser>();
@@ -265,6 +301,44 @@ export async function getMe(env: Env, who: Who): Promise<Response> {
     storage_backend: storageBackend(env),
     max_attachment_bytes: maxAttachmentBytes(env),
     max_storage_bytes: maxStorageBytes(env),
+  });
+}
+
+export async function updateMe(req: Request, env: Env, who: Who): Promise<Response> {
+  const existing = await env.DB.prepare(
+    "SELECT id, username, display_name, email, phone, im_user_id, role, disabled_at, created_at FROM users WHERE id = ?",
+  )
+    .bind(who.user)
+    .first<PublicUser>();
+  if (!existing) fail("unauthorized", "登录状态已失效，请重新登录");
+
+  const body = await readJson<{
+    display_name?: string;
+    email?: string;
+    phone?: string;
+    im_user_id?: string;
+  }>(req);
+
+  const displayName =
+    body.display_name !== undefined ? body.display_name.trim().slice(0, 64) || existing.username : existing.display_name;
+  const email = body.email !== undefined ? body.email.trim().slice(0, 128) : existing.email;
+  const phone = body.phone !== undefined ? normalizePhone(body.phone) : existing.phone;
+  const imUserId = body.im_user_id !== undefined ? normalizeImUserId(body.im_user_id) : existing.im_user_id;
+
+  await env.DB.prepare(
+    "UPDATE users SET display_name = ?, email = ?, phone = ?, im_user_id = ?, updated_at = ? WHERE id = ?",
+  )
+    .bind(displayName, email, phone, imUserId, now(), who.user)
+    .run();
+
+  return json({
+    user: {
+      ...existing,
+      display_name: displayName,
+      email,
+      phone,
+      im_user_id: imUserId,
+    },
   });
 }
 
@@ -295,8 +369,8 @@ export async function changePassword(req: Request, env: Env, who: Who): Promise<
 export async function listUsers(env: Env, who: Who): Promise<Response> {
   const sql =
     who.role === "admin"
-      ? "SELECT id, username, display_name, email, role, disabled_at, created_at FROM users ORDER BY created_at ASC"
-      : "SELECT id, username, display_name, '' AS email, role, disabled_at, created_at FROM users WHERE disabled_at IS NULL ORDER BY display_name ASC, username ASC";
+      ? "SELECT id, username, display_name, email, phone, im_user_id, role, disabled_at, created_at FROM users ORDER BY created_at ASC"
+      : "SELECT id, username, display_name, '' AS email, '' AS phone, '' AS im_user_id, role, disabled_at, created_at FROM users WHERE disabled_at IS NULL ORDER BY display_name ASC, username ASC";
   const rows = (await env.DB.prepare(sql).all<PublicUser>()).results;
   return json({ users: rows });
 }
@@ -308,6 +382,8 @@ export async function createUserByAdmin(req: Request, env: Env, who: Who): Promi
     password?: string;
     display_name?: string;
     email?: string;
+    phone?: string;
+    im_user_id?: string;
     role?: SystemRole;
   }>(req);
   const username = body.username?.trim() ?? "";
@@ -323,16 +399,18 @@ export async function createUserByAdmin(req: Request, env: Env, who: Who): Promi
   const role: SystemRole = body.role ?? "member";
   const displayName = (body.display_name ?? "").trim().slice(0, 64) || username;
   const email = (body.email ?? "").trim().slice(0, 128);
+  const phone = normalizePhone(body.phone);
+  const imUserId = normalizeImUserId(body.im_user_id);
   const id = newId("u_");
   const t = now();
   const passwordHash = await hashPassword(body.password);
 
   try {
     await env.DB.prepare(
-      `INSERT INTO users (id, username, display_name, email, password_hash, role, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO users (id, username, display_name, email, phone, im_user_id, password_hash, role, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-      .bind(id, username, displayName, email, passwordHash, role, t, t)
+      .bind(id, username, displayName, email, phone, imUserId, passwordHash, role, t, t)
       .run();
   } catch (e: any) {
     if (String(e?.message ?? e).includes("UNIQUE")) {
@@ -342,7 +420,19 @@ export async function createUserByAdmin(req: Request, env: Env, who: Who): Promi
   }
 
   return json(
-    { user: { id, username, display_name: displayName, email, role, disabled_at: null, created_at: t } },
+    {
+      user: {
+        id,
+        username,
+        display_name: displayName,
+        email,
+        phone,
+        im_user_id: imUserId,
+        role,
+        disabled_at: null,
+        created_at: t,
+      },
+    },
     201,
   );
 }
@@ -350,7 +440,7 @@ export async function createUserByAdmin(req: Request, env: Env, who: Who): Promi
 export async function updateUserByAdmin(req: Request, env: Env, who: Who, userId: string): Promise<Response> {
   if (who.role !== "admin") fail("forbidden", "仅系统管理员可执行此操作");
   const existing = await env.DB.prepare(
-    "SELECT id, username, display_name, email, role, disabled_at, created_at FROM users WHERE id = ?",
+    "SELECT id, username, display_name, email, phone, im_user_id, role, disabled_at, created_at FROM users WHERE id = ?",
   )
     .bind(userId)
     .first<PublicUser>();
@@ -359,6 +449,8 @@ export async function updateUserByAdmin(req: Request, env: Env, who: Who, userId
   const body = await readJson<{
     display_name?: string;
     email?: string;
+    phone?: string;
+    im_user_id?: string;
     role?: SystemRole;
     disabled?: boolean;
     password?: string;
@@ -367,6 +459,8 @@ export async function updateUserByAdmin(req: Request, env: Env, who: Who, userId
   const displayName =
     body.display_name !== undefined ? body.display_name.trim().slice(0, 64) || existing.username : existing.display_name;
   const email = body.email !== undefined ? body.email.trim().slice(0, 128) : existing.email;
+  const phone = body.phone !== undefined ? normalizePhone(body.phone) : existing.phone;
+  const imUserId = body.im_user_id !== undefined ? normalizeImUserId(body.im_user_id) : existing.im_user_id;
   let role: SystemRole = existing.role;
   if (body.role !== undefined) {
     if (!isSystemRole(body.role)) {
@@ -393,20 +487,15 @@ export async function updateUserByAdmin(req: Request, env: Env, who: Who, userId
     const passwordHash = await hashPassword(body.password);
     stmts.push(
       env.DB.prepare(
-        "UPDATE users SET display_name = ?, email = ?, role = ?, disabled_at = ?, password_hash = ?, updated_at = ? WHERE id = ?",
-      ).bind(displayName, email, role, disabledAt, passwordHash, t, userId),
+        "UPDATE users SET display_name = ?, email = ?, phone = ?, im_user_id = ?, role = ?, disabled_at = ?, password_hash = ?, updated_at = ? WHERE id = ?",
+      ).bind(displayName, email, phone, imUserId, role, disabledAt, passwordHash, t, userId),
     );
     stmts.push(env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(t, userId));
   } else {
     stmts.push(
-      env.DB.prepare("UPDATE users SET display_name = ?, email = ?, role = ?, disabled_at = ?, updated_at = ? WHERE id = ?").bind(
-        displayName,
-        email,
-        role,
-        disabledAt,
-        t,
-        userId,
-      ),
+      env.DB.prepare(
+        "UPDATE users SET display_name = ?, email = ?, phone = ?, im_user_id = ?, role = ?, disabled_at = ?, updated_at = ? WHERE id = ?",
+      ).bind(displayName, email, phone, imUserId, role, disabledAt, t, userId),
     );
     if (disabledAt !== null) {
       stmts.push(env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(t, userId));
@@ -420,6 +509,8 @@ export async function updateUserByAdmin(req: Request, env: Env, who: Who, userId
       username: existing.username,
       display_name: displayName,
       email,
+      phone,
+      im_user_id: imUserId,
       role,
       disabled_at: disabledAt,
       created_at: existing.created_at,

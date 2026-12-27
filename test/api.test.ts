@@ -720,6 +720,68 @@ describe("Phase 1: notifications, @mentions & webhooks", () => {
       sampleCtx,
     );
     expect(generic.headers["X-Litelane-Signature"]).toMatch(/^sha256=[0-9a-f]{64}$/);
+
+    // Native @mention payloads: Feishu / WeCom / DingTalk
+    const targetPhoneOnly = { username: "bob", name: "Bob", phone: "13800138000", im_user_id: "" };
+    const targetImOnly = { username: "carol", name: "Carol", phone: "", im_user_id: "ou_carol123" };
+    const targetBoth = { username: "dave", name: "Dave", phone: "13900139000", im_user_id: "ou_dave456" };
+
+    // Feishu: post rich text with native `at` nodes (only targets with im_user_id)
+    const feishuAt = await buildWebhookRequest(
+      { url: "https://open.feishu.cn/open-apis/bot/v2/hook/123", provider: "feishu", secret: "" },
+      { ...sampleCtx, atTargets: [targetPhoneOnly, targetImOnly, targetBoth] },
+    );
+    const feishuAtLines = JSON.parse(feishuAt.body).content.post.zh_cn.content as any[][];
+    const atNodes = feishuAtLines.flat().filter((n) => n.tag === "at");
+    expect(atNodes).toEqual([
+      { tag: "at", user_id: "ou_carol123", user_name: "Carol" },
+      { tag: "at", user_id: "ou_dave456", user_name: "Dave" },
+    ]);
+
+    // WeCom: IM user ID only -> markdown with <@userid>
+    const wecomMd = await buildWebhookRequest(
+      { url: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=k", provider: "wecom", secret: "" },
+      { ...sampleCtx, atTargets: [targetImOnly] },
+    );
+    const wecomMdBody = JSON.parse(wecomMd.body);
+    expect(wecomMdBody.msgtype).toBe("markdown");
+    expect(wecomMdBody.markdown.content).toContain("<@ou_carol123>");
+
+    // WeCom: phone only -> switches to text with mentioned_mobile_list
+    const wecomText = await buildWebhookRequest(
+      { url: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=k", provider: "wecom", secret: "" },
+      { ...sampleCtx, atTargets: [targetPhoneOnly] },
+    );
+    const wecomTextBody = JSON.parse(wecomText.body);
+    expect(wecomTextBody.msgtype).toBe("text");
+    expect(wecomTextBody.text.mentioned_mobile_list).toEqual(["13800138000"]);
+    expect(wecomTextBody.text.mentioned_list).toBeUndefined();
+
+    // WeCom: mixed -> text with both mentioned_mobile_list and mentioned_list
+    const wecomMixed = await buildWebhookRequest(
+      { url: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=k", provider: "wecom", secret: "" },
+      { ...sampleCtx, atTargets: [targetPhoneOnly, targetImOnly] },
+    );
+    const wecomMixedBody = JSON.parse(wecomMixed.body);
+    expect(wecomMixedBody.msgtype).toBe("text");
+    expect(wecomMixedBody.text.mentioned_mobile_list).toEqual(["13800138000"]);
+    expect(wecomMixedBody.text.mentioned_list).toEqual(["ou_carol123"]);
+
+    // DingTalk: markdown body includes @mobile / @userid AND `at` object
+    const dingtalkAt = await buildWebhookRequest(
+      { url: "https://oapi.dingtalk.com/robot/send?access_token=tok", provider: "dingtalk", secret: "" },
+      { ...sampleCtx, atTargets: [targetPhoneOnly, targetImOnly, targetBoth] },
+    );
+    const dingtalkAtBody = JSON.parse(dingtalkAt.body);
+    expect(dingtalkAtBody.msgtype).toBe("markdown");
+    expect(dingtalkAtBody.at).toEqual({
+      atMobiles: ["13800138000", "13900139000"],
+      atUserIds: ["ou_carol123"],
+      isAtAll: false,
+    });
+    expect(dingtalkAtBody.markdown.text).toContain("@13800138000");
+    expect(dingtalkAtBody.markdown.text).toContain("@13900139000");
+    expect(dingtalkAtBody.markdown.text).toContain("@ou_carol123");
   });
 
   it("delivers deduplicated notifications, blocks cross-project @mentions, and triggers webhooks", async () => {
@@ -1025,6 +1087,89 @@ describe("Phase 1: notifications, @mentions & webhooks", () => {
         })).status,
       ).toBe(201);
       await vi.waitFor(() => expect(delivered.length).toBe(beforeProj2 + 1));
+
+      // 8. User IM contacts (self-service PATCH /api/auth/me, privacy in /api/users, native @ in webhooks)
+      expect(
+        (await api("/api/auth/me", {
+          method: "PATCH",
+          token: bob.token,
+          body: { phone: "not-a-phone" },
+        })).status,
+      ).toBe(400);
+      expect(
+        (await api("/api/auth/me", {
+          method: "PATCH",
+          token: bob.token,
+          body: { im_user_id: "bad<id>" },
+        })).status,
+      ).toBe(400);
+
+      const bobProfile = await api("/api/auth/me", {
+        method: "PATCH",
+        token: bob.token,
+        body: { phone: "138 0013-8000", im_user_id: "" },
+      });
+      expect(bobProfile.status).toBe(200);
+      expect(bobProfile.json.user.phone).toBe("13800138000");
+
+      const adminEditCarol = await api(`/api/users/${carol.id}`, {
+        method: "PATCH",
+        token: adminToken,
+        body: { im_user_id: "carol_wx" },
+      });
+      expect(adminEditCarol.status).toBe(200);
+      expect(adminEditCarol.json.user.im_user_id).toBe("carol_wx");
+
+      // Non-admin listUsers must NOT expose other members' phone or im_user_id
+      const bobListUsers = await api("/api/users", { token: bob.token });
+      expect(bobListUsers.status).toBe(200);
+      const carolEntry = bobListUsers.json.users.find((u: any) => u.id === carol.id);
+      expect(carolEntry.phone).toBe("");
+      expect(carolEntry.im_user_id).toBe("");
+
+      // Admin edits own phone too, but actor must NEVER be @mentioned
+      expect(
+        (await api("/api/auth/me", {
+          method: "PATCH",
+          token: adminToken,
+          body: { phone: "13700137000" },
+        })).status,
+      ).toBe(200);
+
+      // Assign to Bob (phone only) -> WeCom sends text with mentioned_mobile_list: ["13800138000"]
+      const beforeBobAt = delivered.length;
+      expect(
+        (await api(`/api/projects/${proj2Id}/items`, {
+          method: "POST",
+          token: adminToken,
+          body: { kind: "task", title: "Native phone @", assignee_id: bob.id },
+        })).status,
+      ).toBe(201);
+      await vi.waitFor(() => expect(delivered.length).toBe(beforeBobAt + 1));
+      const bobPayload = delivered[delivered.length - 1].body;
+      expect(bobPayload.msgtype).toBe("text");
+      expect(bobPayload.text.mentioned_mobile_list).toEqual(["13800138000"]);
+
+      // Assign to Carol (im_user_id only) -> WeCom sends markdown with <@carol_wx>
+      expect(
+        (await api(`/api/projects/${proj2Id}/members`, {
+          method: "POST",
+          token: adminToken,
+          body: { user_id: carol.id, role: "member" },
+        })).status,
+      ).toBe(200);
+      const beforeCarolAt = delivered.length;
+      expect(
+        (await api(`/api/projects/${proj2Id}/items`, {
+          method: "POST",
+          token: adminToken,
+          body: { kind: "task", title: "Native userid @", assignee_id: carol.id },
+        })).status,
+      ).toBe(201);
+      await vi.waitFor(() => expect(delivered.length).toBe(beforeCarolAt + 1));
+      const carolPayload = delivered[delivered.length - 1].body;
+      expect(carolPayload.msgtype).toBe("markdown");
+      expect(carolPayload.markdown.content).toContain("<@carol_wx>");
     } finally {
       fetchSpy.mockRestore();
     }

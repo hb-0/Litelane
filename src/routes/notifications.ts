@@ -293,6 +293,13 @@ const EVENT_LABEL_ZH: Record<NotificationKind | "test", string> = {
   test: "发送了 Webhook 测试消息",
 };
 
+export interface WebhookMentionTarget {
+  username: string;
+  name: string;
+  phone: string;
+  im_user_id: string;
+}
+
 export interface WebhookPayloadContext {
   event: NotificationKind | "test";
   projectId: string;
@@ -305,6 +312,7 @@ export interface WebhookPayloadContext {
   assigneeName?: string | null;
   snippet?: string;
   itemUrl: string;
+  atTargets?: WebhookMentionTarget[];
 }
 
 export async function buildWebhookRequest(
@@ -315,6 +323,7 @@ export async function buildWebhookRequest(
   const heading = `[${payload.projectName}] ${payload.actorName}${actionLabel}`;
   const itemLine = payload.itemCode ? `${payload.itemCode} ${payload.itemTitle}` : payload.itemTitle;
   const snippetLine = payload.snippet ? payload.snippet.slice(0, 160) : "";
+  const atTargets = payload.atTargets ?? [];
 
   let targetUrl = hook.url;
   const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -326,6 +335,15 @@ export async function buildWebhookRequest(
     ];
     if (payload.assigneeName) {
       contentLines.push([{ tag: "text", text: `负责人：${payload.assigneeName}` }]);
+    }
+    const feishuAts = atTargets.filter((t) => Boolean(t.im_user_id));
+    if (feishuAts.length > 0) {
+      const atRow: Array<Record<string, unknown>> = [{ tag: "text", text: "提醒：" }];
+      for (const target of feishuAts) {
+        atRow.push({ tag: "at", user_id: target.im_user_id, user_name: target.name });
+        atRow.push({ tag: "text", text: " " });
+      }
+      contentLines.push(atRow);
     }
     if (snippetLine) {
       contentLines.push([{ tag: "text", text: `内容：${snippetLine}` }]);
@@ -351,22 +369,52 @@ export async function buildWebhookRequest(
       bodyObj.sign = sig;
     }
   } else if (hook.provider === "wecom") {
-    const lines = [`**${heading}**`, `> 工作项：${itemLine}`];
-    if (payload.assigneeName) lines.push(`> 负责人：${payload.assigneeName}`);
-    if (snippetLine) lines.push(`> 内容：${snippetLine}`);
-    if (payload.itemUrl) lines.push(`[查看详情](${payload.itemUrl})`);
-    bodyObj = {
-      msgtype: "markdown",
-      markdown: { content: lines.join("\n") },
-    };
+    // WeCom official protocol:
+    // - markdown only supports `<@userid>` (no phone-based mentions)
+    // - text supports `mentioned_mobile_list` (phone) & `mentioned_list` (userid)
+    const mentionedList = Array.from(new Set(atTargets.map((t) => t.im_user_id).filter(Boolean)));
+    const mentionedMobileList = Array.from(
+      new Set(atTargets.filter((t) => !t.im_user_id && t.phone).map((t) => t.phone)),
+    );
+    if (mentionedMobileList.length > 0) {
+      const lines = [heading, `工作项：${itemLine}`];
+      if (payload.assigneeName) lines.push(`负责人：${payload.assigneeName}`);
+      if (snippetLine) lines.push(`内容：${snippetLine}`);
+      if (payload.itemUrl) lines.push(`详情：${payload.itemUrl}`);
+      const textPayload: Record<string, unknown> = {
+        content: lines.join("\n"),
+        mentioned_mobile_list: mentionedMobileList,
+      };
+      if (mentionedList.length > 0) textPayload.mentioned_list = mentionedList;
+      bodyObj = { msgtype: "text", text: textPayload };
+    } else {
+      const lines = [`**${heading}**`, `> 工作项：${itemLine}`];
+      if (payload.assigneeName) lines.push(`> 负责人：${payload.assigneeName}`);
+      if (mentionedList.length > 0) {
+        lines.push(`> 提醒：${mentionedList.map((uid) => `<@${uid}>`).join(" ")}`);
+      }
+      if (snippetLine) lines.push(`> 内容：${snippetLine}`);
+      if (payload.itemUrl) lines.push(`[查看详情](${payload.itemUrl})`);
+      bodyObj = {
+        msgtype: "markdown",
+        markdown: { content: lines.join("\n") },
+      };
+    }
   } else if (hook.provider === "dingtalk") {
+    // DingTalk markdown requires explicit `@mobile` or `@userid` tokens in body AND `at` object.
+    const atMobiles = Array.from(new Set(atTargets.map((t) => t.phone).filter(Boolean)));
+    const atUserIds = Array.from(new Set(atTargets.filter((t) => !t.phone && t.im_user_id).map((t) => t.im_user_id)));
+    const atTokens = [...atMobiles.map((m) => `@${m}`), ...atUserIds.map((id) => `@${id}`)];
+
     const lines = [`### ${heading}`, `- **工作项**：${itemLine}`];
     if (payload.assigneeName) lines.push(`- **负责人**：${payload.assigneeName}`);
+    if (atTokens.length > 0) lines.push(`- **提醒**：${atTokens.join(" ")}`);
     if (snippetLine) lines.push(`- **内容**：${snippetLine}`);
     if (payload.itemUrl) lines.push(`\n[点击查看详情](${payload.itemUrl})`);
     bodyObj = {
       msgtype: "markdown",
       markdown: { title: heading, text: lines.join("\n\n") },
+      ...(atTokens.length > 0 ? { at: { atMobiles, atUserIds, isAtAll: false } } : {}),
     };
     if (hook.secret) {
       const ts = String(Date.now());
@@ -379,6 +427,8 @@ export async function buildWebhookRequest(
   } else if (hook.provider === "slack") {
     const lines = [`*${heading}*`, `• ${itemLine}`];
     if (payload.assigneeName) lines.push(`• 负责人: ${payload.assigneeName}`);
+    const slackAts = atTargets.filter((t) => Boolean(t.im_user_id));
+    if (slackAts.length > 0) lines.push(`• 提醒: ${slackAts.map((t) => `<@${t.im_user_id}>`).join(" ")}`);
     if (snippetLine) lines.push(`> ${snippetLine}`);
     if (payload.itemUrl) lines.push(`<${payload.itemUrl}|查看详情>`);
     bodyObj = { text: lines.join("\n") };
@@ -391,6 +441,11 @@ export async function buildWebhookRequest(
       actor: payload.actorName,
       assignee: payload.assigneeName ?? null,
       snippet: snippetLine,
+      mentions: atTargets.map((t) => ({
+        username: t.username,
+        display_name: t.name,
+        im_user_id: t.im_user_id || null,
+      })),
     };
   }
 
@@ -518,6 +573,28 @@ export async function emitItemNotifications(
     await env.DB.batch(stmts);
   }
 
+  if (params.webhookEvents.length === 0) return;
+
+  // Resolve IM contact info for deduplicated recipients (never @mention the actor themselves)
+  let atTargets: WebhookMentionTarget[] = [];
+  if (merged.size > 0) {
+    const targetIds = Array.from(merged.keys());
+    const placeholders = targetIds.map(() => "?").join(", ");
+    const targetRows = (
+      await env.DB.prepare(
+        `SELECT id, username, display_name, phone, im_user_id FROM users WHERE id IN (${placeholders}) AND disabled_at IS NULL`,
+      )
+        .bind(...targetIds)
+        .all<{ id: string; username: string; display_name: string; phone: string; im_user_id: string }>()
+    ).results;
+    atTargets = targetRows.map((u) => ({
+      username: u.username,
+      name: u.display_name || u.username,
+      phone: u.phone ?? "",
+      im_user_id: u.im_user_id ?? "",
+    }));
+  }
+
   const itemUrl = params.origin
     ? `${params.origin}/?project=${encodeURIComponent(params.projectId)}&item=${encodeURIComponent(params.itemId)}`
     : "";
@@ -532,9 +609,9 @@ export async function emitItemNotifications(
     assigneeName: params.assigneeName ?? null,
     snippet: params.webhookSnippet ?? "",
     itemUrl,
+    atTargets,
   };
 
-  if (params.webhookEvents.length === 0) return;
   const promise = dispatchProjectWebhooks(env, params.projectId, params.webhookEvents, webhookPayload);
   if (ctx) {
     ctx.waitUntil(promise);

@@ -13,6 +13,7 @@ import {
   loginUser,
   logoutUser,
   registerUser,
+  updateMe,
   updateUserByAdmin,
 } from "./auth";
 import { withStorage } from "./blobs";
@@ -100,6 +101,7 @@ async function routeApi(req: Request, env: Env, url: URL, ctx?: ExecutionContext
 
   if (m === "POST" && p === "/api/auth/logout") return logoutUser(req, env, who);
   if (m === "GET" && p === "/api/auth/me") return getMe(env, who);
+  if (m === "PATCH" && p === "/api/auth/me") return updateMe(req, env, who);
   if (m === "POST" && p === "/api/auth/password") return changePassword(req, env, who);
 
   // Dashboard, notifications & storage

@@ -111,6 +111,11 @@ export const App: React.FC = () => {
   const [showChangePassword, setShowChangePassword] = useState(false);
   const [oldPw, setOldPw] = useState("");
   const [newPw, setNewPw] = useState("");
+  const [showProfileModal, setShowProfileModal] = useState(false);
+  const [profName, setProfName] = useState("");
+  const [profEmail, setProfEmail] = useState("");
+  const [profPhone, setProfPhone] = useState("");
+  const [profImId, setProfImId] = useState("");
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
   const [toast, setToast] = useState("");
   const [globalError, setGlobalError] = useState("");
@@ -357,6 +362,37 @@ export const App: React.FC = () => {
     }
   }
 
+  function openProfileModal() {
+    if (!me) return;
+    setProfName(me.display_name || "");
+    setProfEmail(me.email || "");
+    setProfPhone(me.phone || "");
+    setProfImId(me.im_user_id || "");
+    setGlobalError("");
+    setShowProfileModal(true);
+  }
+
+  async function submitProfileUpdate(e: React.FormEvent) {
+    e.preventDefault();
+    setGlobalError("");
+    try {
+      const res = await apiFetch<{ user: User }>("/api/auth/me", {
+        method: "PATCH",
+        body: {
+          display_name: profName,
+          email: profEmail,
+          phone: profPhone,
+          im_user_id: profImId,
+        },
+      });
+      setMe(res.user);
+      setShowProfileModal(false);
+      showToast(t(lang, "profileSaved"));
+    } catch (err: any) {
+      setGlobalError(err?.message ?? "Failed");
+    }
+  }
+
   async function openItemFromAnywhere(it: WorkItem) {
     if (page.type !== "project" || page.projectId !== it.project_id) {
       await loadProjectContext(it.project_id);
@@ -546,6 +582,7 @@ export const App: React.FC = () => {
             <button className="btn btn-xs" onClick={toggleTheme}>
               {theme === "light" ? t(lang, "themeDark") : t(lang, "themeLight")}
             </button>
+            <button className="btn btn-xs" onClick={openProfileModal}>{t(lang, "profile")}</button>
             <button className="btn btn-xs" onClick={() => setShowChangePassword(true)}>{t(lang, "changePassword")}</button>
             <button className="btn btn-xs btn-danger" onClick={handleLogout}>{t(lang, "signOut")}</button>
           </div>
@@ -1379,6 +1416,44 @@ export const App: React.FC = () => {
               <div className="modal-foot">
                 <button type="button" className="btn" onClick={() => setShowNewProject(false)}>{t(lang, "cancel")}</button>
                 <button type="submit" className="btn btn-primary">{t(lang, "create")}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {showProfileModal && (
+        <div className="modal-overlay" onClick={() => setShowProfileModal(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h2>{t(lang, "profile")} (@{me.username})</h2>
+              <button className="btn btn-ghost btn-sm" onClick={() => setShowProfileModal(false)}>✕</button>
+            </div>
+            {globalError && <div className="error-banner">{globalError}</div>}
+            <form onSubmit={submitProfileUpdate}>
+              <div className="row-2">
+                <div className="field">
+                  <label>{t(lang, "displayName")}</label>
+                  <input className="input" value={profName} onChange={(e) => setProfName(e.target.value)} />
+                </div>
+                <div className="field">
+                  <label>{t(lang, "email")}</label>
+                  <input className="input" type="email" value={profEmail} onChange={(e) => setProfEmail(e.target.value)} />
+                </div>
+              </div>
+              <div className="field">
+                <label>{t(lang, "phone")}</label>
+                <input className="input" value={profPhone} onChange={(e) => setProfPhone(e.target.value)} placeholder="13800138000" />
+                <span className="field-hint">{t(lang, "phoneHint")}</span>
+              </div>
+              <div className="field">
+                <label>{t(lang, "imUserId")}</label>
+                <input className="input" value={profImId} onChange={(e) => setProfImId(e.target.value)} placeholder="ou_xxx / userid" />
+                <span className="field-hint">{t(lang, "imUserIdHint")}</span>
+              </div>
+              <div className="modal-foot">
+                <button type="button" className="btn" onClick={() => setShowProfileModal(false)}>{t(lang, "cancel")}</button>
+                <button type="submit" className="btn btn-primary">{t(lang, "save")}</button>
               </div>
             </form>
           </div>

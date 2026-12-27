@@ -142,6 +142,8 @@ const ERROR_ZH_TO_EN: Record<string, string> = {
   "请至少选择一个订阅事件": "Please select at least one event",
   "单个项目最多配置 10 个 Webhook": "A project can have at most 10 webhooks",
   "全局最多配置 10 个 Webhook": "At most 10 global webhooks can be configured",
+  "手机号格式无效": "Invalid phone number format",
+  "IM 成员 ID 格式无效": "Invalid IM user ID format",
 };
 
 export function localizeErrorMessage(message: string, lang: Lang): string {

@@ -23,6 +23,8 @@ export interface User {
   username: string;
   display_name: string;
   email: string;
+  phone?: string;
+  im_user_id?: string;
   role: SystemRole;
   disabled_at: number | null;
   created_at: number;

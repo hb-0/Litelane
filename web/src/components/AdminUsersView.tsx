@@ -54,8 +54,15 @@ export const AdminUsersView: React.FC<Props> = ({ lang, me, onToast }) => {
   const [username, setUsername] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
+  const [imUserId, setImUserId] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<SystemRole>("member");
+  const [editingUser, setEditingUser] = useState<User | null>(null);
+  const [editDisplayName, setEditDisplayName] = useState("");
+  const [editEmail, setEditEmail] = useState("");
+  const [editPhone, setEditPhone] = useState("");
+  const [editImUserId, setEditImUserId] = useState("");
   const [error, setError] = useState("");
 
   async function load() {
@@ -77,14 +84,55 @@ export const AdminUsersView: React.FC<Props> = ({ lang, me, onToast }) => {
     try {
       await apiFetch("/api/users", {
         method: "POST",
-        body: { username, display_name: displayName, email, password, role },
+        body: {
+          username,
+          display_name: displayName,
+          email,
+          phone,
+          im_user_id: imUserId,
+          password,
+          role,
+        },
       });
       setUsername("");
       setDisplayName("");
       setEmail("");
+      setPhone("");
+      setImUserId("");
       setPassword("");
       setRole("member");
       setShowCreate(false);
+      await load();
+    } catch (err: any) {
+      setError(err?.message ?? "Failed");
+    }
+  }
+
+  function openEditUser(u: User) {
+    setEditingUser(u);
+    setEditDisplayName(u.display_name);
+    setEditEmail(u.email);
+    setEditPhone(u.phone ?? "");
+    setEditImUserId(u.im_user_id ?? "");
+    setError("");
+  }
+
+  async function saveEditUser(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingUser) return;
+    setError("");
+    try {
+      await apiFetch(`/api/users/${editingUser.id}`, {
+        method: "PATCH",
+        body: {
+          display_name: editDisplayName,
+          email: editEmail,
+          phone: editPhone,
+          im_user_id: editImUserId,
+        },
+      });
+      setEditingUser(null);
+      onToast(t(lang, "profileSaved"));
       await load();
     } catch (err: any) {
       setError(err?.message ?? "Failed");
@@ -145,7 +193,7 @@ export const AdminUsersView: React.FC<Props> = ({ lang, me, onToast }) => {
               <tr>
                 <th>{t(lang, "username")}</th>
                 <th>{t(lang, "displayName")}</th>
-                <th>{t(lang, "email")}</th>
+                <th>{t(lang, "imContact")}</th>
                 <th>{t(lang, "type")}</th>
                 <th>{t(lang, "status")}</th>
                 <th></th>
@@ -155,8 +203,15 @@ export const AdminUsersView: React.FC<Props> = ({ lang, me, onToast }) => {
               {users.map((u) => (
                 <tr key={u.id}>
                   <td><strong>{u.username}</strong></td>
-                  <td>{u.display_name}</td>
-                  <td className="muted">{u.email || "—"}</td>
+                  <td>
+                    <div>{u.display_name}</div>
+                    {u.email && <div className="muted">{u.email}</div>}
+                  </td>
+                  <td className="muted">
+                    {u.phone && <div>📱 {u.phone}</div>}
+                    {u.im_user_id && <div style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 11.5 }}>ID: {u.im_user_id}</div>}
+                    {!u.phone && !u.im_user_id && "—"}
+                  </td>
                   <td>
                     {u.id === me.id ? (
                       <span className="badge badge-story">{tDynamic(lang, "role", u.role)}</span>
@@ -178,6 +233,7 @@ export const AdminUsersView: React.FC<Props> = ({ lang, me, onToast }) => {
                     </span>
                   </td>
                   <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                    <button className="btn btn-xs" onClick={() => openEditUser(u)}>{t(lang, "edit")}</button>{" "}
                     <button className="btn btn-xs" onClick={() => resetPassword(u)}>{t(lang, "resetPassword")}</button>{" "}
                     {u.id !== me.id && (
                       <button className="btn btn-xs btn-danger" onClick={() => toggleDisable(u)}>
@@ -224,6 +280,18 @@ export const AdminUsersView: React.FC<Props> = ({ lang, me, onToast }) => {
                   </select>
                 </div>
               </div>
+              <div className="row-2">
+                <div className="field">
+                  <label>{t(lang, "phone")}</label>
+                  <input className="input" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="13800138000" />
+                  <span className="field-hint">{t(lang, "phoneHint")}</span>
+                </div>
+                <div className="field">
+                  <label>{t(lang, "imUserId")}</label>
+                  <input className="input" value={imUserId} onChange={(e) => setImUserId(e.target.value)} placeholder="ou_xxx / userid" />
+                  <span className="field-hint">{t(lang, "imUserIdHint")}</span>
+                </div>
+              </div>
               <div className="field">
                 <label>{t(lang, "password")} *</label>
                 <input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={6} />
@@ -231,6 +299,43 @@ export const AdminUsersView: React.FC<Props> = ({ lang, me, onToast }) => {
               <div className="modal-foot">
                 <button type="button" className="btn" onClick={() => setShowCreate(false)}>{t(lang, "cancel")}</button>
                 <button type="submit" className="btn btn-primary">{t(lang, "create")}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {editingUser && (
+        <div className="modal-overlay" onClick={() => setEditingUser(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h2>{t(lang, "editUser")} (@{editingUser.username})</h2>
+              <button className="btn btn-ghost btn-sm" onClick={() => setEditingUser(null)}>✕</button>
+            </div>
+            <form onSubmit={saveEditUser}>
+              <div className="row-2">
+                <div className="field">
+                  <label>{t(lang, "displayName")}</label>
+                  <input className="input" value={editDisplayName} onChange={(e) => setEditDisplayName(e.target.value)} />
+                </div>
+                <div className="field">
+                  <label>{t(lang, "email")}</label>
+                  <input className="input" type="email" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} />
+                </div>
+              </div>
+              <div className="field">
+                <label>{t(lang, "phone")}</label>
+                <input className="input" value={editPhone} onChange={(e) => setEditPhone(e.target.value)} placeholder="13800138000" />
+                <span className="field-hint">{t(lang, "phoneHint")}</span>
+              </div>
+              <div className="field">
+                <label>{t(lang, "imUserId")}</label>
+                <input className="input" value={editImUserId} onChange={(e) => setEditImUserId(e.target.value)} placeholder="ou_xxx / userid" />
+                <span className="field-hint">{t(lang, "imUserIdHint")}</span>
+              </div>
+              <div className="modal-foot">
+                <button type="button" className="btn" onClick={() => setEditingUser(null)}>{t(lang, "cancel")}</button>
+                <button type="submit" className="btn btn-primary">{t(lang, "save")}</button>
               </div>
             </form>
           </div>
