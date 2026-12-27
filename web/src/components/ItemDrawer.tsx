@@ -690,8 +690,9 @@ export const ItemDrawer: React.FC<Props> = ({
                         <input
                           className="input"
                           type="number"
-                          min="0.1"
-                          step="0.5"
+                          min="0.01"
+                          max="1000"
+                          step="any"
                           value={logSpent}
                           onChange={(e) => {
                             const val = e.target.value;
