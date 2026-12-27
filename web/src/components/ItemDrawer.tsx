@@ -8,7 +8,9 @@ import {
   type Lang,
   type ParentRef,
   type Priority,
+  type ProjectLabel,
   type ProjectMember,
+  type ProjectModule,
   type ProjectRole,
   type Resolution,
   type Severity,
@@ -16,6 +18,7 @@ import {
   type User,
   type WorkItemDetail,
 } from "../types";
+import { LabelPicker } from "./LabelPicker";
 import { MentionTextarea } from "./MentionTextarea";
 import { ParentPicker } from "./ParentPicker";
 import { SprintPicker } from "./SprintPicker";
@@ -27,6 +30,8 @@ interface Props {
   projectRole: ProjectRole;
   members: ProjectMember[];
   sprints: Sprint[];
+  modules: ProjectModule[];
+  labels: ProjectLabel[];
   onClose: () => void;
   onChanged: () => void;
   onOpenItem: (id: string) => void;
@@ -42,6 +47,8 @@ export const ItemDrawer: React.FC<Props> = ({
   projectRole,
   members,
   sprints,
+  modules,
+  labels,
   onClose,
   onChanged,
   onOpenItem,
@@ -842,6 +849,33 @@ export const ItemDrawer: React.FC<Props> = ({
                   />
                 </div>
               )}
+
+              <div className="field">
+                <label>{t(lang, "module")}</label>
+                <select
+                  className="select"
+                  disabled={!canEditFields}
+                  value={item.module_id ?? ""}
+                  onChange={(e) => patchItem({ module_id: e.target.value || null })}
+                >
+                  <option value="">{t(lang, "noModule")}</option>
+                  {modules.map((m) => (
+                    <option key={m.id} value={m.id}>{m.name}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="field">
+                <label>{t(lang, "labels")}</label>
+                <LabelPicker
+                  lang={lang}
+                  labels={labels}
+                  value={item.label_ids ?? []}
+                  disabled={!canEditFields}
+                  align="right"
+                  onChange={(nextIds) => void patchItem({ label_ids: nextIds })}
+                />
+              </div>
 
               <div className="field">
                 <label>{t(lang, "estimateHours")}</label>

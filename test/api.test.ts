@@ -1175,3 +1175,273 @@ describe("Phase 1: notifications, @mentions & webhooks", () => {
     }
   });
 });
+
+describe("Phase 2: modules, labels, batch updates & CSV export", () => {
+  it("supports taxonomy CRUD, filtering, bug stats by module, guarded batch updates & safe CSV export", async () => {
+    let adminLogin = await api("/api/auth/login", {
+      method: "POST",
+      body: { username: "alice", password: "password123" },
+    });
+    if (adminLogin.status !== 200) {
+      adminLogin = await api("/api/auth/register", {
+        method: "POST",
+        body: { username: "alice", password: "password123", display_name: "Alice" },
+      });
+    }
+    expect([200, 201]).toContain(adminLogin.status);
+    const adminToken = adminLogin.json.token as string;
+
+    const createAndLogin = async (username: string, display_name: string) => {
+      const u = await api("/api/users", {
+        method: "POST",
+        token: adminToken,
+        body: { username, password: "password123", display_name },
+      });
+      expect(u.status).toBe(201);
+      const l = await api("/api/auth/login", {
+        method: "POST",
+        body: { username, password: "password123" },
+      });
+      expect(l.status).toBe(200);
+      return { id: u.json.user.id as string, token: l.json.token as string };
+    };
+
+    const dev = await createAndLogin("p2_dev", "P2 Dev");
+    const qa = await createAndLogin("p2_qa", "P2 QA");
+    const viewer = await createAndLogin("p2_view", "P2 Viewer");
+
+    const proj = await api("/api/projects", {
+      method: "POST",
+      token: adminToken,
+      body: { key: "PH2", name: "Phase 2 Project" },
+    });
+    expect(proj.status).toBe(201);
+    const projectId = proj.json.project.id as string;
+
+    await api(`/api/projects/${projectId}/members`, {
+      method: "POST",
+      token: adminToken,
+      body: { user_id: dev.id, role: "member" },
+    });
+    await api(`/api/projects/${projectId}/members`, {
+      method: "POST",
+      token: adminToken,
+      body: { user_id: qa.id, role: "member" },
+    });
+    await api(`/api/projects/${projectId}/members`, {
+      method: "POST",
+      token: adminToken,
+      body: { user_id: viewer.id, role: "viewer" },
+    });
+
+    // 1. Modules & labels CRUD + validation + permissions
+    expect(
+      (await api(`/api/projects/${projectId}/modules`, {
+        method: "POST",
+        token: viewer.token,
+        body: { name: "Forbidden" },
+      })).status,
+    ).toBe(403);
+
+    const modAuth = await api(`/api/projects/${projectId}/modules`, {
+      method: "POST",
+      token: dev.token,
+      body: { name: "Auth Center" },
+    });
+    expect(modAuth.status).toBe(201);
+    const modAuthId = modAuth.json.module.id as string;
+
+    const modPay = await api(`/api/projects/${projectId}/modules`, {
+      method: "POST",
+      token: adminToken,
+      body: { name: "Payments" },
+    });
+    expect(modPay.status).toBe(201);
+    const modPayId = modPay.json.module.id as string;
+
+    // Duplicate case-insensitive module rejected
+    expect(
+      (await api(`/api/projects/${projectId}/modules`, {
+        method: "POST",
+        token: dev.token,
+        body: { name: "auth center" },
+      })).status,
+    ).toBe(409);
+
+    // Invalid hex color rejected
+    expect(
+      (await api(`/api/projects/${projectId}/labels`, {
+        method: "POST",
+        token: dev.token,
+        body: { name: "Urgent", color: "red" },
+      })).status,
+    ).toBe(400);
+
+    const lblCust = await api(`/api/projects/${projectId}/labels`, {
+      method: "POST",
+      token: dev.token,
+      body: { name: "Customer", color: "#ef4444" },
+    });
+    expect(lblCust.status).toBe(201);
+    const lblCustId = lblCust.json.label.id as string;
+
+    const lblDebt = await api(`/api/projects/${projectId}/labels`, {
+      method: "POST",
+      token: dev.token,
+      body: { name: "TechDebt", color: "#8b5cf6" },
+    });
+    expect(lblDebt.status).toBe(201);
+    const lblDebtId = lblDebt.json.label.id as string;
+
+    // Member cannot delete module/label (owner only)
+    expect((await api(`/api/modules/${modAuthId}`, { method: "DELETE", token: dev.token })).status).toBe(403);
+    expect((await api(`/api/labels/${lblCustId}`, { method: "DELETE", token: dev.token })).status).toBe(403);
+
+    // 2. Create sprint & items with module/labels and formula-like CSV title
+    const sp = await api(`/api/projects/${projectId}/sprints`, {
+      method: "POST",
+      token: adminToken,
+      body: { name: "Sprint P2", status: "active" },
+    });
+    const spId = sp.json.sprint.id as string;
+
+    const t1 = await api(`/api/projects/${projectId}/items`, {
+      method: "POST",
+      token: dev.token,
+      body: {
+        kind: "task",
+        title: "=CMD|' /C calc'!A0",
+        module_id: modAuthId,
+        label_ids: [lblCustId],
+      },
+    });
+    expect(t1.status).toBe(201);
+    expect(t1.json.item.module_name).toBe("Auth Center");
+    expect(t1.json.item.labels).toHaveLength(1);
+    const t1Id = t1.json.item.id as string;
+
+    const t2 = await api(`/api/projects/${projectId}/items`, {
+      method: "POST",
+      token: dev.token,
+      body: { kind: "task", title: "Plain task", module_id: modPayId },
+    });
+    const t2Id = t2.json.item.id as string;
+
+    const t3 = await api(`/api/projects/${projectId}/items`, {
+      method: "POST",
+      token: dev.token,
+      body: { kind: "task", title: "No module task" },
+    });
+    const t3Id = t3.json.item.id as string;
+
+    // Bug reported by QA, resolved by Dev (now locked awaiting QA verification)
+    const bug1 = await api(`/api/projects/${projectId}/items`, {
+      method: "POST",
+      token: qa.token,
+      body: { kind: "bug", title: "Login timeout", module_id: modAuthId, assignee_id: dev.id },
+    });
+    const bug1Id = bug1.json.item.id as string;
+    expect(
+      (await api(`/api/items/${bug1Id}`, {
+        method: "PATCH",
+        token: dev.token,
+        body: { status: "resolved", resolution: "fixed" },
+      })).status,
+    ).toBe(200);
+
+    // Dev cannot edit module/labels on resolved bug
+    expect(
+      (await api(`/api/items/${bug1Id}`, {
+        method: "PATCH",
+        token: dev.token,
+        body: { module_id: modPayId },
+      })).status,
+    ).toBe(403);
+    expect(
+      (await api(`/api/items/${bug1Id}`, {
+        method: "PATCH",
+        token: dev.token,
+        body: { label_ids: [lblDebtId] },
+      })).status,
+    ).toBe(403);
+
+    // 3. Filtering by module_id (including "none") and label_id
+    const byModAuth = await api(`/api/projects/${projectId}/items?module_id=${modAuthId}`, { token: viewer.token });
+    expect(byModAuth.json.items.map((x: any) => x.id).sort()).toEqual([bug1Id, t1Id].sort());
+
+    const byModNone = await api(`/api/projects/${projectId}/items?module_id=none`, { token: viewer.token });
+    expect(byModNone.json.items.map((x: any) => x.id)).toEqual([t3Id]);
+
+    const byLbl = await api(`/api/projects/${projectId}/items?label_id=${lblCustId}`, { token: viewer.token });
+    expect(byLbl.json.items.map((x: any) => x.id)).toEqual([t1Id]);
+
+    // 4. Bug stats includes by_module
+    const stats = await api(`/api/projects/${projectId}/bug-stats`, { token: viewer.token });
+    expect(stats.status).toBe(200);
+    expect(stats.json.by_module).toEqual([
+      { module_id: modAuthId, name: "Auth Center", total: 1, open: 1, closed: 0 },
+    ]);
+
+    // 5. Batch update: updates t1, t2, t3; skips locked resolved bug1
+    const batchRes = await api(`/api/projects/${projectId}/items/batch`, {
+      method: "POST",
+      token: dev.token,
+      body: {
+        item_ids: [t1Id, t2Id, bug1Id],
+        priority: "p0",
+        module_id: modPayId,
+        assignee_id: qa.id,
+        add_label_ids: [lblDebtId],
+        add_sprint_id: spId,
+      },
+    });
+    expect(batchRes.status).toBe(200);
+    expect(batchRes.json.updated_count).toBe(2);
+    expect(batchRes.json.skipped).toHaveLength(1);
+    expect(batchRes.json.skipped[0].id).toBe(bug1Id);
+    expect(batchRes.json.skipped[0].reason).toBe("bug_resolved_locked");
+
+    const t1After = await api(`/api/items/${t1Id}`, { token: viewer.token });
+    expect(t1After.json.item.priority).toBe("p0");
+    expect(t1After.json.item.module_id).toBe(modPayId);
+    expect(t1After.json.item.assignee_id).toBe(qa.id);
+    expect(t1After.json.item.sprint_ids).toEqual([spId]);
+    expect(t1After.json.item.label_ids.sort()).toEqual([lblCustId, lblDebtId].sort());
+
+    // Batch assign generated in-app notifications for QA
+    const qaNotifs = await api("/api/notifications", { token: qa.token });
+    expect(qaNotifs.json.unread_count).toBeGreaterThanOrEqual(2);
+
+    // 6. Safe CSV export: UTF-8 BOM bytes (EF BB BF), localized headers, filter match, formula injection neutralized
+    const csvZhResp = await SELF.fetch(
+      `https://litelane.test/api/projects/${projectId}/items/export.csv?kind=task&module_id=${modPayId}`,
+      {
+        headers: {
+          Authorization: `Bearer ${viewer.token}`,
+          Cookie: "litelane_lang=zh",
+        },
+      },
+    );
+    expect(csvZhResp.status).toBe(200);
+    expect(csvZhResp.headers.get("content-type")).toContain("text/csv");
+    const csvZhBytes = new Uint8Array(await csvZhResp.arrayBuffer());
+    expect(Array.from(csvZhBytes.slice(0, 3))).toEqual([0xef, 0xbb, 0xbf]);
+    const csvZhText = new TextDecoder("utf-8", { ignoreBOM: true }).decode(csvZhBytes);
+    expect(csvZhText).toContain("编号,类型,标题");
+    expect(csvZhText).toContain("'=CMD|' /C calc'!A0");
+    expect(csvZhText).not.toContain("No module task");
+
+    const csvEn = await api(`/api/projects/${projectId}/items/export.csv?kind=task&limit=10`, {
+      token: viewer.token,
+      lang: "en",
+    });
+    expect(csvEn.status).toBe(200);
+    expect(csvEn.text).toContain("Code,Type,Title");
+
+    // 7. Deleting module sets work_items.module_id = NULL instead of deleting work items
+    expect((await api(`/api/modules/${modPayId}`, { method: "DELETE", token: adminToken })).status).toBe(200);
+    const t1PostDel = await api(`/api/items/${t1Id}`, { token: viewer.token });
+    expect(t1PostDel.status).toBe(200);
+    expect(t1PostDel.json.item.module_id).toBeNull();
+  });
+});

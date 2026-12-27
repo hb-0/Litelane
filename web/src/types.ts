@@ -56,6 +56,30 @@ export interface ProjectMember {
   disabled_at: number | null;
 }
 
+export interface ProjectModule {
+  id: string;
+  project_id: string;
+  name: string;
+  sort_order: number;
+  item_count?: number;
+  created_at: number;
+}
+
+export interface ProjectLabel {
+  id: string;
+  project_id: string;
+  name: string;
+  color: string;
+  item_count?: number;
+  created_at: number;
+}
+
+export interface LabelRef {
+  id: string;
+  name: string;
+  color: string;
+}
+
 export interface SprintRef {
   id: string;
   name: string;
@@ -93,6 +117,10 @@ export interface WorkItem {
   sprint_name: string | null;
   sprint_ids: string[];
   sprints: SprintRef[];
+  module_id: string | null;
+  module_name: string | null;
+  label_ids: string[];
+  labels: LabelRef[];
   title: string;
   description: string;
   status: string;
@@ -268,6 +296,7 @@ export interface BugStatsData {
   by_severity: { key: string; total: number; open: number }[];
   by_priority: { key: string; total: number; open: number }[];
   by_resolution: { key: string; count: number }[];
+  by_module?: { module_id: string | null; name: string | null; total: number; open: number; closed: number }[];
 }
 
 export const STATUSES_BY_KIND: Record<ItemKind, readonly string[]> = {

@@ -21,6 +21,7 @@ import {
 } from "../domain";
 import type { Env } from "../env";
 import { fail, json, newId, now, readJson } from "../http";
+import { detectRequestLang } from "../i18n";
 import {
   emitItemNotifications,
   extractMentionUsernames,
@@ -37,6 +38,7 @@ interface WorkItemRow {
   kind: ItemKind;
   parent_id: string | null;
   sprint_id: string | null;
+  module_id: string | null;
   title: string;
   description: string;
   status: string;
@@ -54,6 +56,12 @@ interface WorkItemRow {
   closed_at: number | null;
 }
 
+interface LabelRef {
+  id: string;
+  name: string;
+  color: string;
+}
+
 interface SprintRef {
   id: string;
   name: string;
@@ -66,6 +74,7 @@ const ITEM_SELECT = `
   SELECT w.*,
          p.key AS project_key,
          p.name AS project_name,
+         pm.name AS module_name,
          u1.username AS assignee_username,
          u1.display_name AS assignee_name,
          u2.username AS reporter_username,
@@ -77,11 +86,19 @@ const ITEM_SELECT = `
              WHERE ws.item_id = ${EFFECTIVE_SPRINT_OWNER}),
            '[]'
          ) AS sprints_json,
+         COALESCE(
+           (SELECT json_group_array(json_object('id', l.id, 'name', l.name, 'color', l.color))
+              FROM work_item_labels wl
+              JOIN project_labels l ON l.id = wl.label_id
+             WHERE wl.item_id = w.id),
+           '[]'
+         ) AS labels_json,
          (SELECT COUNT(*) FROM comments c WHERE c.item_id = w.id AND c.deleted_at IS NULL) AS comment_count,
          (SELECT COUNT(*) FROM attachments a WHERE a.item_id = w.id AND a.deleted_at IS NULL) AS attachment_count,
          (SELECT COUNT(*) FROM work_items ch WHERE ch.parent_id = w.id) AS child_count
     FROM work_items w
     JOIN projects p ON p.id = w.project_id
+    LEFT JOIN project_modules pm ON pm.id = w.module_id
     LEFT JOIN users u1 ON u1.id = w.assignee_id
     JOIN users u2 ON u2.id = w.reporter_id
 `;
@@ -109,13 +126,69 @@ function hydrateWorkItem<T extends Record<string, unknown>>(row: T | null): T | 
       }
     } catch {}
   }
+  let labels: LabelRef[] = [];
+  const rawLabels = row.labels_json;
+  if (typeof rawLabels === "string" && rawLabels) {
+    try {
+      const parsed = JSON.parse(rawLabels) as Array<{ id?: string; name?: string; color?: string }>;
+      if (Array.isArray(parsed)) {
+        labels = parsed
+          .filter((l): l is LabelRef => Boolean(l && l.id && l.name && l.color))
+          .sort((a, b) => a.name.localeCompare(b.name));
+      }
+    } catch {}
+  }
   const copy: Record<string, unknown> = { ...row };
   delete copy.sprints_json;
+  delete copy.labels_json;
   copy.sprints = sprints;
   copy.sprint_ids = sprints.map((s) => s.id);
   copy.sprint_id = sprints[0]?.id ?? null;
   copy.sprint_name = sprints.length > 0 ? sprints.map((s) => s.name).join(", ") : null;
+  copy.labels = labels;
+  copy.label_ids = labels.map((l) => l.id);
+  copy.module_name = (row.module_name as string | null) ?? null;
   return copy as T;
+}
+
+function parseLabelIdsInput(raw: unknown): string[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) {
+    fail("bad_request", "标签列表格式无效");
+  }
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const v of raw) {
+    if (typeof v !== "string") fail("bad_request", "标签列表格式无效");
+    const trimmed = v.trim();
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      out.push(trimmed);
+    }
+  }
+  return out.slice(0, 30);
+}
+
+async function verifyProjectModule(env: Env, projectId: string, moduleId: string): Promise<void> {
+  const row = await env.DB.prepare("SELECT id FROM project_modules WHERE id = ? AND project_id = ?")
+    .bind(moduleId, projectId)
+    .first<{ id: string }>();
+  if (!row) {
+    fail("bad_request", "所属模块不存在或不属于当前项目");
+  }
+}
+
+async function verifyProjectLabels(env: Env, projectId: string, labelIds: string[]): Promise<void> {
+  if (labelIds.length === 0) return;
+  const placeholders = labelIds.map(() => "?").join(", ");
+  const res = await env.DB.prepare(
+    `SELECT id FROM project_labels WHERE project_id = ? AND id IN (${placeholders})`,
+  )
+    .bind(projectId, ...labelIds)
+    .all<{ id: string }>();
+  if (res.results.length !== labelIds.length) {
+    fail("bad_request", "部分标签不存在或不属于当前项目");
+  }
 }
 
 function parseSprintIdsInput(body: { sprint_ids?: unknown; sprint_id?: unknown }): string[] | undefined {
@@ -320,20 +393,18 @@ export async function getDashboard(env: Env, who: Who): Promise<Response> {
   });
 }
 
-export async function listProjectItems(req: Request, env: Env, who: Who, projectId: string): Promise<Response> {
-  await requireProjectAccess(env, projectId, who, "viewer");
-  const url = new URL(req.url);
+function buildProjectItemsFilter(url: URL, projectId: string): { whereSql: string; args: unknown[]; orderSql: string } {
   const kind = url.searchParams.get("kind");
   const status = url.searchParams.get("status");
   const sprintId = url.searchParams.get("sprint_id");
+  const moduleId = url.searchParams.get("module_id");
+  const labelId = url.searchParams.get("label_id");
   const assigneeId = url.searchParams.get("assignee_id");
   const reporterId = url.searchParams.get("reporter_id");
   const parentId = url.searchParams.get("parent_id");
   const priority = url.searchParams.get("priority");
   const sort = url.searchParams.get("sort");
   const q = url.searchParams.get("q")?.trim() ?? "";
-  const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit") ?? 100) || 100));
-  const offset = Math.max(0, Number(url.searchParams.get("offset") ?? 0) || 0);
 
   const where: string[] = ["w.project_id = ?"];
   const args: unknown[] = [projectId];
@@ -366,6 +437,18 @@ export async function listProjectItems(req: Request, env: Env, who: Who, project
       args.push(sprintId);
     }
   }
+  if (moduleId) {
+    if (moduleId === "none") {
+      where.push("w.module_id IS NULL");
+    } else {
+      where.push("w.module_id = ?");
+      args.push(moduleId);
+    }
+  }
+  if (labelId) {
+    where.push("EXISTS (SELECT 1 FROM work_item_labels wl WHERE wl.item_id = w.id AND wl.label_id = ?)");
+    args.push(labelId);
+  }
   if (assigneeId) {
     if (assigneeId === "unassigned") {
       where.push("w.assignee_id IS NULL");
@@ -397,11 +480,20 @@ export async function listProjectItems(req: Request, env: Env, who: Who, project
     }
   }
 
-  const whereSql = where.join(" AND ");
   const orderSql =
     sort === "picker"
       ? "CASE WHEN w.status IN ('done', 'closed') THEN 1 ELSE 0 END ASC, w.updated_at DESC"
       : "w.sort_order ASC, w.updated_at DESC";
+  return { whereSql: where.join(" AND "), args, orderSql };
+}
+
+export async function listProjectItems(req: Request, env: Env, who: Who, projectId: string): Promise<Response> {
+  await requireProjectAccess(env, projectId, who, "viewer");
+  const url = new URL(req.url);
+  const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit") ?? 100) || 100));
+  const offset = Math.max(0, Number(url.searchParams.get("offset") ?? 0) || 0);
+  const { whereSql, args, orderSql } = buildProjectItemsFilter(url, projectId);
+
   const [itemsRes, countRow] = await Promise.all([
     env.DB.prepare(`${ITEM_SELECT} WHERE ${whereSql} ORDER BY ${orderSql} LIMIT ? OFFSET ?`)
       .bind(...args, limit, offset)
@@ -412,6 +504,107 @@ export async function listProjectItems(req: Request, env: Env, who: Who, project
   return json({
     items: itemsRes.results.map((r) => hydrateWorkItem(r as Record<string, unknown>)),
     total: Number(countRow?.n ?? 0),
+  });
+}
+
+function escapeCsvCell(raw: unknown): string {
+  if (raw === null || raw === undefined) return "";
+  let s = String(raw);
+  // Neutralize spreadsheet formula injection (=, +, -, @, tab, CR)
+  if (/^[=+\-@\t\r]/.test(s)) {
+    s = `'${s}`;
+  }
+  if (/[",\r\n]/.test(s)) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+export async function exportProjectItemsCsv(req: Request, env: Env, who: Who, projectId: string): Promise<Response> {
+  const { project } = await requireProjectAccess(env, projectId, who, "viewer");
+  const url = new URL(req.url);
+  const lang = detectRequestLang(req);
+  const { whereSql, args, orderSql } = buildProjectItemsFilter(url, projectId);
+
+  const res = await env.DB.prepare(`${ITEM_SELECT} WHERE ${whereSql} ORDER BY ${orderSql} LIMIT 2000`)
+    .bind(...args)
+    .all<Record<string, unknown>>();
+
+  const headers =
+    lang === "en"
+      ? [
+          "Code",
+          "Type",
+          "Title",
+          "Status",
+          "Priority",
+          "Severity",
+          "Resolution",
+          "Module",
+          "Labels",
+          "Sprint",
+          "Assignee",
+          "Reporter",
+          "Estimate (h)",
+          "Start Date",
+          "Due Date",
+          "Updated At",
+        ]
+      : [
+          "编号",
+          "类型",
+          "标题",
+          "状态",
+          "优先级",
+          "严重程度",
+          "解决结果",
+          "所属模块",
+          "标签",
+          "所属迭代",
+          "指派人",
+          "创建人",
+          "预计工时(h)",
+          "开始日期",
+          "截止日期",
+          "更新时间",
+        ];
+
+  const lines: string[] = [headers.map(escapeCsvCell).join(",")];
+  for (const rawRow of res.results) {
+    const it = hydrateWorkItem(rawRow)!;
+    const labelStr = Array.isArray(it.labels) ? (it.labels as LabelRef[]).map((l) => l.name).join(" / ") : "";
+    const updatedIso = it.updated_at ? new Date(Number(it.updated_at)).toISOString().replace("T", " ").slice(0, 19) : "";
+    const cells = [
+      `${it.project_key}-${it.seq}`,
+      it.kind,
+      it.title,
+      it.status,
+      String(it.priority ?? "").toUpperCase(),
+      it.severity ?? "",
+      it.resolution ?? "",
+      it.module_name ?? "",
+      labelStr,
+      it.sprint_name ?? "",
+      it.assignee_name || it.assignee_username || "",
+      it.reporter_name || it.reporter_username || "",
+      it.estimate_hours ?? "",
+      it.start_date ?? "",
+      it.due_date ?? "",
+      updatedIso,
+    ];
+    lines.push(cells.map(escapeCsvCell).join(","));
+  }
+
+  const csvBody = `\uFEFF${lines.join("\r\n")}\r\n`;
+  const kindTag = url.searchParams.get("kind") || "items";
+  const filename = `${project.key}-${kindTag}.csv`.replace(/[^A-Za-z0-9._-]/g, "_");
+  return new Response(csvBody, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/csv; charset=utf-8",
+      "Content-Disposition": `attachment; filename="${filename}"`,
+      "Cache-Control": "no-store",
+    },
   });
 }
 
@@ -432,7 +625,7 @@ export async function getBugStats(req: Request, env: Env, who: Who, projectId: s
   }
   const whereSql = where.join(" AND ");
 
-  const [summaryRow, byAssigneeRes, byReporterRes, comboRes] = await Promise.all([
+  const [summaryRow, byAssigneeRes, byReporterRes, byModuleRes, comboRes] = await Promise.all([
     env.DB.prepare(
       `SELECT
           COUNT(*) AS total,
@@ -478,6 +671,21 @@ export async function getBugStats(req: Request, env: Env, who: Who, projectId: s
         WHERE ${whereSql}
         GROUP BY w.reporter_id, u.username, u.display_name
         ORDER BY total DESC, open_count DESC`,
+    )
+      .bind(...args)
+      .all<Record<string, unknown>>(),
+    env.DB.prepare(
+      `SELECT
+          w.module_id,
+          pm.name AS module_name,
+          COUNT(*) AS total,
+          SUM(CASE WHEN w.status != 'closed' THEN 1 ELSE 0 END) AS open_count,
+          SUM(CASE WHEN w.status = 'closed' THEN 1 ELSE 0 END) AS closed
+         FROM work_items w
+         LEFT JOIN project_modules pm ON pm.id = w.module_id
+        WHERE ${whereSql}
+        GROUP BY w.module_id, pm.name
+        ORDER BY open_count DESC, total DESC`,
     )
       .bind(...args)
       .all<Record<string, unknown>>(),
@@ -560,6 +768,13 @@ export async function getBugStats(req: Request, env: Env, who: Who, projectId: s
     by_resolution: Array.from(resMap.entries())
       .map(([key, count]) => ({ key, count }))
       .filter((x) => x.count > 0),
+    by_module: byModuleRes.results.map((r) => ({
+      module_id: (r.module_id as string | null) ?? null,
+      name: (r.module_name as string | null) ?? null,
+      total: Number(r.total ?? 0),
+      open: Number(r.open_count ?? 0),
+      closed: Number(r.closed ?? 0),
+    })),
   });
 }
 
@@ -581,6 +796,8 @@ export async function createWorkItem(
     parent_id?: string | null;
     sprint_id?: string | null;
     sprint_ids?: string[];
+    module_id?: string | null;
+    label_ids?: string[];
     assignee_id?: string | null;
     estimate_hours?: number | null;
     start_date?: string | null;
@@ -622,6 +839,16 @@ export async function createWorkItem(
   }
   const primarySprintId = sprintIds[0] ?? null;
 
+  const moduleId = body.module_id ? body.module_id.trim() : null;
+  if (moduleId) {
+    await verifyProjectModule(env, projectId, moduleId);
+  }
+
+  const labelIds = parseLabelIdsInput(body.label_ids) ?? [];
+  if (labelIds.length > 0) {
+    await verifyProjectLabels(env, projectId, labelIds);
+  }
+
   const assigneeId = body.assignee_id ? body.assignee_id.trim() : null;
   if (assigneeId) {
     await verifyMemberOrAdmin(env, projectId, assigneeId);
@@ -660,10 +887,10 @@ export async function createWorkItem(
   const stmts: D1PreparedStatement[] = [
     env.DB.prepare(
       `INSERT INTO work_items (
-        id, project_id, seq, kind, parent_id, sprint_id, title, description,
+        id, project_id, seq, kind, parent_id, sprint_id, module_id, title, description,
         status, priority, severity, resolution, assignee_id, reporter_id,
         estimate_hours, start_date, due_date, sort_order, created_at, updated_at, closed_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(
       id,
       projectId,
@@ -671,6 +898,7 @@ export async function createWorkItem(
       kind,
       parentId,
       primarySprintId,
+      moduleId,
       title,
       description,
       status,
@@ -698,6 +926,12 @@ export async function createWorkItem(
         spId,
         t,
       ),
+    );
+  }
+
+  for (const lblId of labelIds) {
+    stmts.push(
+      env.DB.prepare("INSERT OR IGNORE INTO work_item_labels (item_id, label_id) VALUES (?, ?)").bind(id, lblId),
     );
   }
 
@@ -830,6 +1064,8 @@ export async function updateWorkItem(
     parent_id?: string | null;
     sprint_id?: string | null;
     sprint_ids?: string[];
+    module_id?: string | null;
+    label_ids?: string[];
     assignee_id?: string | null;
     estimate_hours?: number | null;
     start_date?: string | null;
@@ -858,6 +1094,8 @@ export async function updateWorkItem(
     fail("bad_request", "缺陷不支持直接设置迭代，其所属迭代由关联的需求或任务决定");
   }
 
+  const parsedLabelIds = parseLabelIdsInput(body.label_ids);
+
   // Enforce bug verification permissions & read-only lock while resolved/closed.
   let isWithdrawResolve = false;
   if (existing.kind === "bug") {
@@ -877,6 +1115,8 @@ export async function updateWorkItem(
         (body.priority !== undefined && body.priority !== existing.priority) ||
         (body.severity !== undefined && (body.severity || null) !== existing.severity) ||
         (body.parent_id !== undefined && (body.parent_id ? body.parent_id.trim() : null) !== existing.parent_id) ||
+        (body.module_id !== undefined && (body.module_id ? body.module_id.trim() : null) !== existing.module_id) ||
+        parsedLabelIds !== undefined ||
         (body.estimate_hours !== undefined && body.estimate_hours !== existing.estimate_hours) ||
         (body.start_date !== undefined && (body.start_date ? body.start_date.trim() : null) !== existing.start_date) ||
         (body.due_date !== undefined && (body.due_date ? body.due_date.trim() : null) !== existing.due_date);
@@ -947,6 +1187,27 @@ export async function updateWorkItem(
     if (parentId) {
       await verifyParentItem(env, existing.project_id, existing.kind, parentId, itemId);
     }
+  }
+
+  let moduleId = existing.module_id;
+  if (body.module_id !== undefined) {
+    moduleId = body.module_id ? body.module_id.trim() : null;
+    if (moduleId) {
+      await verifyProjectModule(env, existing.project_id, moduleId);
+    }
+  }
+
+  let existingLabelIds: string[] = [];
+  let nextLabelIds: string[] = [];
+  let labelsChanged = false;
+  if (parsedLabelIds !== undefined) {
+    const curLblRes = await env.DB.prepare("SELECT label_id FROM work_item_labels WHERE item_id = ?")
+      .bind(itemId)
+      .all<{ label_id: string }>();
+    existingLabelIds = curLblRes.results.map((r) => r.label_id);
+    await verifyProjectLabels(env, existing.project_id, parsedLabelIds);
+    nextLabelIds = parsedLabelIds;
+    labelsChanged = !sameStringSet(existingLabelIds, nextLabelIds);
   }
 
   let existingSprintIds: string[] = [];
@@ -1022,6 +1283,8 @@ export async function updateWorkItem(
   if (status !== existing.status) changes.status = [existing.status, status];
   if (assigneeId !== existing.assignee_id) changes.assignee_id = [existing.assignee_id, assigneeId];
   if (sprintsChanged) changes.sprint_ids = [existingSprintIds, nextSprintIds];
+  if (moduleId !== existing.module_id) changes.module_id = [existing.module_id, moduleId];
+  if (labelsChanged) changes.label_ids = [existingLabelIds, nextLabelIds];
   if (priority !== existing.priority) changes.priority = [existing.priority, priority];
   if (severity !== existing.severity) changes.severity = [existing.severity, severity];
   if (resolution !== existing.resolution) changes.resolution = [existing.resolution, resolution];
@@ -1034,7 +1297,7 @@ export async function updateWorkItem(
     env.DB.prepare(
       `UPDATE work_items
           SET title = ?, description = ?, status = ?, priority = ?, severity = ?, resolution = ?,
-              parent_id = ?, sprint_id = ?, assignee_id = ?, estimate_hours = ?, start_date = ?, due_date = ?,
+              parent_id = ?, sprint_id = ?, module_id = ?, assignee_id = ?, estimate_hours = ?, start_date = ?, due_date = ?,
               sort_order = ?, updated_at = ?, closed_at = ?
         WHERE id = ?`,
     ).bind(
@@ -1046,6 +1309,7 @@ export async function updateWorkItem(
       resolution,
       parentId,
       sprintId,
+      moduleId,
       assigneeId,
       estimateHours,
       startDate,
@@ -1066,6 +1330,15 @@ export async function updateWorkItem(
           spId,
           t,
         ),
+      );
+    }
+  }
+
+  if (labelsChanged) {
+    stmts.push(env.DB.prepare("DELETE FROM work_item_labels WHERE item_id = ?").bind(itemId));
+    for (const lblId of nextLabelIds) {
+      stmts.push(
+        env.DB.prepare("INSERT OR IGNORE INTO work_item_labels (item_id, label_id) VALUES (?, ?)").bind(itemId, lblId),
       );
     }
   }
@@ -1151,6 +1424,222 @@ export async function updateWorkItem(
   }
 
   return json({ item });
+}
+
+export async function batchUpdateWorkItems(
+  req: Request,
+  env: Env,
+  who: Who,
+  projectId: string,
+): Promise<Response> {
+  const { role } = await requireProjectAccess(env, projectId, who, "member");
+  const body = await readJson<{
+    item_ids?: unknown;
+    status?: string;
+    priority?: string;
+    assignee_id?: string | null;
+    module_id?: string | null;
+    add_label_ids?: unknown;
+    remove_label_ids?: unknown;
+    add_sprint_id?: string;
+    remove_sprint_id?: string;
+  }>(req);
+
+  if (!Array.isArray(body.item_ids)) fail("bad_request", "请先选择要批量操作的工作项");
+  const itemIds = Array.from(
+    new Set(body.item_ids.filter((id): id is string => typeof id === "string" && id.trim().length > 0).map((s) => s.trim())),
+  );
+  if (itemIds.length === 0) fail("bad_request", "请先选择要批量操作的工作项");
+  if (itemIds.length > 100) fail("bad_request", "单次批量操作最多支持 100 条工作项");
+
+  if (body.priority !== undefined && !isPriority(body.priority)) {
+    fail("bad_request", "无效的优先级");
+  }
+  let targetAssignee: string | null | undefined = undefined;
+  if (body.assignee_id !== undefined) {
+    targetAssignee = body.assignee_id ? body.assignee_id.trim() : null;
+    if (targetAssignee) await verifyMemberOrAdmin(env, projectId, targetAssignee);
+  }
+  let targetModule: string | null | undefined = undefined;
+  if (body.module_id !== undefined) {
+    targetModule = body.module_id ? body.module_id.trim() : null;
+    if (targetModule) await verifyProjectModule(env, projectId, targetModule);
+  }
+  const addLabelIds = parseLabelIdsInput(body.add_label_ids) ?? [];
+  const removeLabelIds = parseLabelIdsInput(body.remove_label_ids) ?? [];
+  if (addLabelIds.length > 0) await verifyProjectLabels(env, projectId, addLabelIds);
+  if (removeLabelIds.length > 0) await verifyProjectLabels(env, projectId, removeLabelIds);
+
+  const addSprintId = body.add_sprint_id ? body.add_sprint_id.trim() : undefined;
+  const removeSprintId = body.remove_sprint_id ? body.remove_sprint_id.trim() : undefined;
+  if (addSprintId) await verifyProjectSprints(env, projectId, [addSprintId]);
+  if (removeSprintId) await verifyProjectSprints(env, projectId, [removeSprintId]);
+
+  const placeholders = itemIds.map(() => "?").join(", ");
+  const existingRows = (
+    await env.DB.prepare(`SELECT * FROM work_items WHERE project_id = ? AND id IN (${placeholders})`)
+      .bind(projectId, ...itemIds)
+      .all<WorkItemRow>()
+  ).results;
+
+  const isManager = who.role === "admin" || role === "owner";
+  const t = now();
+  const stmts: D1PreparedStatement[] = [];
+  const updated: string[] = [];
+  const skipped: Array<{ id: string; seq: number; reason: string }> = [];
+
+  for (const row of existingRows) {
+    const nextStatus = body.status !== undefined ? body.status : row.status;
+    if (body.status !== undefined && !isValidStatus(row.kind, nextStatus)) {
+      skipped.push({ id: row.id, seq: row.seq, reason: "invalid_status" });
+      continue;
+    }
+
+    const nextPriority = body.priority !== undefined ? body.priority : row.priority;
+    const nextModule = targetModule !== undefined ? targetModule : row.module_id;
+    let nextAssignee = targetAssignee !== undefined ? targetAssignee : row.assignee_id;
+    let nextResolution = row.resolution;
+
+    // Enforce bug verification permissions & read-only lock while resolved.
+    if (row.kind === "bug") {
+      const verifierId = row.assignee_id ?? row.reporter_id;
+      const canVerify = who.user === verifierId || isManager;
+
+      if (nextStatus === "closed" && row.status !== "closed" && !canVerify) {
+        skipped.push({ id: row.id, seq: row.seq, reason: "verify_forbidden" });
+        continue;
+      }
+      if (row.status === "resolved") {
+        const statusChanged = nextStatus !== "resolved";
+        const touchesContent =
+          nextPriority !== row.priority ||
+          nextModule !== row.module_id ||
+          addLabelIds.length > 0 ||
+          removeLabelIds.length > 0;
+        if (touchesContent || (statusChanged && !canVerify) || (!statusChanged && targetAssignee !== undefined && nextAssignee !== row.assignee_id && !isManager)) {
+          skipped.push({ id: row.id, seq: row.seq, reason: "bug_resolved_locked" });
+          continue;
+        }
+      }
+      if (row.status !== "resolved" && nextStatus === "resolved") {
+        if (!nextResolution) nextResolution = "fixed";
+        if (targetAssignee === undefined && (await isProjectMemberOrAdmin(env, projectId, row.reporter_id))) {
+          nextAssignee = row.reporter_id;
+        }
+      }
+    }
+
+    const changes: Record<string, [unknown, unknown]> = {};
+    if (nextStatus !== row.status) changes.status = [row.status, nextStatus];
+    if (nextPriority !== row.priority) changes.priority = [row.priority, nextPriority];
+    if (nextModule !== row.module_id) changes.module_id = [row.module_id, nextModule];
+    if (nextAssignee !== row.assignee_id) changes.assignee_id = [row.assignee_id, nextAssignee];
+    if (nextResolution !== row.resolution) changes.resolution = [row.resolution, nextResolution];
+
+    const touchSprint = row.kind !== "bug" && Boolean(addSprintId || removeSprintId);
+    const touchLabels = addLabelIds.length > 0 || removeLabelIds.length > 0;
+    if (Object.keys(changes).length === 0 && !touchSprint && !touchLabels) {
+      updated.push(row.id);
+      continue;
+    }
+
+    const closedAt = CLOSED_STATUSES.has(nextStatus) ? row.closed_at ?? t : null;
+    stmts.push(
+      env.DB.prepare(
+        `UPDATE work_items
+            SET status = ?, priority = ?, resolution = ?, module_id = ?, assignee_id = ?, updated_at = ?, closed_at = ?
+          WHERE id = ?`,
+      ).bind(nextStatus, nextPriority, nextResolution, nextModule, nextAssignee, t, closedAt, row.id),
+    );
+
+    if (row.kind !== "bug") {
+      if (addSprintId) {
+        stmts.push(
+          env.DB.prepare("INSERT OR IGNORE INTO work_item_sprints (item_id, sprint_id, created_at) VALUES (?, ?, ?)").bind(
+            row.id,
+            addSprintId,
+            t,
+          ),
+        );
+        if (!row.sprint_id) {
+          stmts.push(env.DB.prepare("UPDATE work_items SET sprint_id = ? WHERE id = ?").bind(addSprintId, row.id));
+        }
+      }
+      if (removeSprintId) {
+        stmts.push(
+          env.DB.prepare("DELETE FROM work_item_sprints WHERE item_id = ? AND sprint_id = ?").bind(row.id, removeSprintId),
+        );
+        if (row.sprint_id === removeSprintId) {
+          stmts.push(
+            env.DB.prepare(
+              "UPDATE work_items SET sprint_id = (SELECT sprint_id FROM work_item_sprints WHERE item_id = ? LIMIT 1) WHERE id = ?",
+            ).bind(row.id, row.id),
+          );
+        }
+      }
+    }
+
+    for (const lblId of addLabelIds) {
+      stmts.push(env.DB.prepare("INSERT OR IGNORE INTO work_item_labels (item_id, label_id) VALUES (?, ?)").bind(row.id, lblId));
+    }
+    for (const lblId of removeLabelIds) {
+      stmts.push(env.DB.prepare("DELETE FROM work_item_labels WHERE item_id = ? AND label_id = ?").bind(row.id, lblId));
+    }
+
+    if (Object.keys(changes).length > 0) {
+      const action =
+        Object.keys(changes).length === 1 && changes.status
+          ? "status"
+          : Object.keys(changes).length === 1 && changes.assignee_id
+            ? "assign"
+            : "update";
+      stmts.push(
+        env.DB.prepare(
+          "INSERT INTO activities (project_id, item_id, actor_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        ).bind(projectId, row.id, who.user, action, JSON.stringify(changes), t),
+      );
+    }
+
+    // ponytail: emit in-app notifications in DB.batch and skip per-item outbound webhook fan-out to avoid Cloudflare subrequest caps on large batches
+    const isBugVerify = row.kind === "bug" && row.status !== "resolved" && nextStatus === "resolved";
+    const isBugReopen =
+      row.kind === "bug" &&
+      (row.status === "resolved" || row.status === "closed") &&
+      (nextStatus === "active" || nextStatus === "in_progress");
+    if (isBugVerify) {
+      const verifier = nextAssignee ?? row.reporter_id;
+      if (verifier && verifier !== who.user) {
+        stmts.push(
+          env.DB.prepare(
+            "INSERT INTO notifications (user_id, project_id, item_id, actor_id, kind, snippet, read_at, created_at) VALUES (?, ?, ?, ?, 'bug_verify', '', NULL, ?)",
+          ).bind(verifier, projectId, row.id, who.user, t),
+        );
+      }
+    } else if (isBugReopen && nextAssignee && nextAssignee !== who.user) {
+      stmts.push(
+        env.DB.prepare(
+          "INSERT INTO notifications (user_id, project_id, item_id, actor_id, kind, snippet, read_at, created_at) VALUES (?, ?, ?, ?, 'bug_reopen', '', NULL, ?)",
+        ).bind(nextAssignee, projectId, row.id, who.user, t),
+      );
+    } else if (nextAssignee && nextAssignee !== row.assignee_id && nextAssignee !== who.user) {
+      stmts.push(
+        env.DB.prepare(
+          "INSERT INTO notifications (user_id, project_id, item_id, actor_id, kind, snippet, read_at, created_at) VALUES (?, ?, ?, ?, 'assigned', '', NULL, ?)",
+        ).bind(nextAssignee, projectId, row.id, who.user, t),
+      );
+    }
+
+    updated.push(row.id);
+  }
+
+  if (stmts.length > 0) {
+    // D1 batch executes atomically; chunk defensively for very large batches.
+    for (let i = 0; i < stmts.length; i += 80) {
+      await env.DB.batch(stmts.slice(i, i + 80));
+    }
+  }
+
+  return json({ updated_count: updated.length, updated_ids: updated, skipped });
 }
 
 export async function deleteWorkItem(env: Env, who: Who, itemId: string): Promise<Response> {

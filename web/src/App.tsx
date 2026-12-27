@@ -6,6 +6,7 @@ import { CreateItemModal } from "./components/CreateItemModal";
 import { GanttView } from "./components/GanttView";
 import { ItemDrawer } from "./components/ItemDrawer";
 import { KanbanView } from "./components/KanbanView";
+import { labelChipStyle } from "./components/LabelPicker";
 import { NotificationBell } from "./components/NotificationBell";
 import { ProjectSettingsModal } from "./components/ProjectSettingsModal";
 import { SprintsView } from "./components/SprintsView";
@@ -19,7 +20,9 @@ import {
   type NotificationItem,
   type ParentRef,
   type Priority,
+  type ProjectLabel,
   type ProjectMember,
+  type ProjectModule,
   type ProjectSummary,
   type Sprint,
   type SystemStatus,
@@ -90,6 +93,8 @@ export const App: React.FC = () => {
   const [projectDetail, setProjectDetail] = useState<ProjectSummary | null>(null);
   const [members, setMembers] = useState<ProjectMember[]>([]);
   const [sprints, setSprints] = useState<Sprint[]>([]);
+  const [modules, setModules] = useState<ProjectModule[]>([]);
+  const [labels, setLabels] = useState<ProjectLabel[]>([]);
   const [items, setItems] = useState<WorkItem[]>([]);
 
   // Filters
@@ -97,8 +102,22 @@ export const App: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState("open");
   const [priorityFilter, setPriorityFilter] = useState("");
   const [sprintFilter, setSprintFilter] = useState("");
+  const [moduleFilter, setModuleFilter] = useState("");
+  const [labelFilter, setLabelFilter] = useState("");
   const [assigneeFilter, setAssigneeFilter] = useState("");
   const [reporterFilter, setReporterFilter] = useState("");
+
+  // Batch selection state
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [lastClickedIdx, setLastClickedIdx] = useState<number | null>(null);
+  const [batchStatus, setBatchStatus] = useState("");
+  const [batchAssignee, setBatchAssignee] = useState("");
+  const [batchPriority, setBatchPriority] = useState("");
+  const [batchModule, setBatchModule] = useState("");
+  const [batchAddLabel, setBatchAddLabel] = useState("");
+  const [batchRemoveLabel, setBatchRemoveLabel] = useState("");
+  const [batchAddSprint, setBatchAddSprint] = useState("");
+  const [batchBusy, setBatchBusy] = useState(false);
 
   // Modals & Drawers
   const [activeItemId, setActiveItemId] = useState<string | null>(null);
@@ -183,18 +202,21 @@ export const App: React.FC = () => {
   }, []);
 
   const loadProjectContext = useCallback(async (projectId: string) => {
-    const [pRes, sRes] = await Promise.all([
+    const [pRes, sRes, mRes, lRes] = await Promise.all([
       apiFetch<{ project: ProjectSummary; members: ProjectMember[] }>(`/api/projects/${projectId}`),
       apiFetch<{ sprints: Sprint[] }>(`/api/projects/${projectId}/sprints`),
+      apiFetch<{ modules: ProjectModule[] }>(`/api/projects/${projectId}/modules`),
+      apiFetch<{ labels: ProjectLabel[] }>(`/api/projects/${projectId}/labels`),
     ]);
     setProjectDetail(pRes.project);
     setMembers(pRes.members);
     setSprints(sRes.sprints);
+    setModules(mRes.modules);
+    setLabels(lRes.labels);
   }, []);
 
-  const loadProjectItems = useCallback(
-    async (projectId: string, currentTab: ProjectTab) => {
-      if (currentTab === "sprints") return;
+  const buildListParams = useCallback(
+    (currentTab: ProjectTab) => {
       const params = new URLSearchParams();
       if (currentTab === "stories") params.set("kind", "story");
       else if (currentTab === "tasks") params.set("kind", "task");
@@ -203,18 +225,122 @@ export const App: React.FC = () => {
       if (currentTab !== "kanban") {
         if (statusFilter) params.set("status", statusFilter);
         if (priorityFilter) params.set("priority", priorityFilter);
+        if (moduleFilter) params.set("module_id", moduleFilter);
+        if (labelFilter) params.set("label_id", labelFilter);
         if (assigneeFilter) params.set("assignee_id", assigneeFilter);
         if (reporterFilter) params.set("reporter_id", reporterFilter);
         if (searchQ.trim()) params.set("q", searchQ.trim());
       }
       if (sprintFilter) params.set("sprint_id", sprintFilter);
+      return params;
+    },
+    [statusFilter, priorityFilter, sprintFilter, moduleFilter, labelFilter, assigneeFilter, reporterFilter, searchQ],
+  );
+
+  const loadProjectItems = useCallback(
+    async (projectId: string, currentTab: ProjectTab) => {
+      if (currentTab === "sprints") return;
+      const params = buildListParams(currentTab);
       params.set("limit", "200");
 
       const res = await apiFetch<{ items: WorkItem[] }>(`/api/projects/${projectId}/items?${params.toString()}`);
       setItems(res.items);
+      setSelectedIds([]);
+      setLastClickedIdx(null);
     },
-    [statusFilter, priorityFilter, sprintFilter, assigneeFilter, reporterFilter, searchQ],
+    [buildListParams],
   );
+
+  async function handleExportCsv() {
+    if (page.type !== "project") return;
+    setGlobalError("");
+    const params = buildListParams(tab);
+    const url = `/api/projects/${page.projectId}/items/export.csv?${params.toString()}`;
+    try {
+      const resp = await fetch(url, { credentials: "same-origin" });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const blob = await resp.blob();
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = objUrl;
+      const projKey = projectDetail?.key ?? "items";
+      a.download = `${projKey}-${tab}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(objUrl);
+    } catch (err: any) {
+      setGlobalError(err?.message ?? "Export failed");
+    }
+  }
+
+  function toggleRowSelection(id: string, idx: number, shiftKey: boolean) {
+    setSelectedIds((prev) => {
+      const set = new Set(prev);
+      if (shiftKey && lastClickedIdx !== null && lastClickedIdx !== idx) {
+        const start = Math.min(lastClickedIdx, idx);
+        const end = Math.max(lastClickedIdx, idx);
+        const shouldSelect = !set.has(id);
+        for (let i = start; i <= end; i++) {
+          const rowId = items[i]?.id;
+          if (!rowId) continue;
+          if (shouldSelect) set.add(rowId);
+          else set.delete(rowId);
+        }
+      } else if (set.has(id)) {
+        set.delete(id);
+      } else {
+        set.add(id);
+      }
+      return Array.from(set);
+    });
+    setLastClickedIdx(idx);
+  }
+
+  async function applyBatchUpdate() {
+    if (page.type !== "project" || selectedIds.length === 0) return;
+    const payload: Record<string, unknown> = { item_ids: selectedIds };
+    if (batchStatus) payload.status = batchStatus;
+    if (batchAssignee) payload.assignee_id = batchAssignee === "__unassigned" ? null : batchAssignee;
+    if (batchPriority) payload.priority = batchPriority;
+    if (batchModule) payload.module_id = batchModule === "__none" ? null : batchModule;
+    if (batchAddLabel) payload.add_label_ids = [batchAddLabel];
+    if (batchRemoveLabel) payload.remove_label_ids = [batchRemoveLabel];
+    if (batchAddSprint) payload.add_sprint_id = batchAddSprint;
+
+    if (Object.keys(payload).length <= 1) {
+      showToast(t(lang, "batchSkipSelect"));
+      return;
+    }
+
+    setBatchBusy(true);
+    setGlobalError("");
+    try {
+      const res = await apiFetch<{ updated_count: number; skipped: Array<{ id: string; seq: number; reason: string }> }>(
+        `/api/projects/${page.projectId}/items/batch`,
+        { method: "POST", body: payload },
+      );
+      const parts = [`${t(lang, "batchUpdatedToast")} ${res.updated_count} ${t(lang, "batchSelectedSuffix")}`];
+      if (res.skipped.length > 0) {
+        parts.push(`${res.skipped.length} ${t(lang, "batchSkippedToast")}`);
+      }
+      showToast(parts.join(" · "));
+      setBatchStatus("");
+      setBatchAssignee("");
+      setBatchPriority("");
+      setBatchModule("");
+      setBatchAddLabel("");
+      setBatchRemoveLabel("");
+      setBatchAddSprint("");
+      setSelectedIds([]);
+      setLastClickedIdx(null);
+      await refreshCurrent();
+    } catch (err: any) {
+      setGlobalError(err?.message ?? "Batch update failed");
+    } finally {
+      setBatchBusy(false);
+    }
+  }
 
   // Load data when logged in / navigation changes
   useEffect(() => {
@@ -544,11 +670,14 @@ export const App: React.FC = () => {
               setPage({ type: "project", projectId: p.id });
               setTab("sprints");
               setSprintFilter("");
+              setModuleFilter("");
+              setLabelFilter("");
               setStatusFilter("open");
               setPriorityFilter("");
               setAssigneeFilter("");
               setReporterFilter("");
               setSearchQ("");
+              setSelectedIds([]);
             }}
           >
             <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.name}</span>
@@ -1151,6 +1280,23 @@ export const App: React.FC = () => {
                           <option key={s.id} value={s.id}>{s.name}</option>
                         ))}
                       </select>
+                      {modules.length > 0 && (
+                        <select className="select select-inline" value={moduleFilter} onChange={(e) => setModuleFilter(e.target.value)}>
+                          <option value="">{t(lang, "allModules")}</option>
+                          <option value="none">{t(lang, "noModule")}</option>
+                          {modules.map((m) => (
+                            <option key={m.id} value={m.id}>{m.name}</option>
+                          ))}
+                        </select>
+                      )}
+                      {labels.length > 0 && (
+                        <select className="select select-inline" value={labelFilter} onChange={(e) => setLabelFilter(e.target.value)}>
+                          <option value="">{t(lang, "allLabels")}</option>
+                          {labels.map((l) => (
+                            <option key={l.id} value={l.id}>{l.name}</option>
+                          ))}
+                        </select>
+                      )}
                       <select className="select select-inline" value={assigneeFilter} onChange={(e) => setAssigneeFilter(e.target.value)}>
                         <option value="">{t(lang, "allAssignees")}</option>
                         <option value={me.id}>{t(lang, "onlyAssignedToMe")}</option>
@@ -1170,24 +1316,29 @@ export const App: React.FC = () => {
                             <option key={m.user_id} value={m.user_id}>{m.display_name || m.username}</option>
                           ))}
                       </select>
-                      {(listKind === "story" || listKind === "task") && (
-                        <div className="pill-tabs" style={{ marginLeft: "auto" }}>
-                          <button
-                            type="button"
-                            className={`pill-tab ${listViewMode === "list" ? "active" : ""}`}
-                            onClick={() => setListViewMode("list")}
-                          >
-                            {t(lang, "viewList")}
-                          </button>
-                          <button
-                            type="button"
-                            className={`pill-tab ${listViewMode === "gantt" ? "active" : ""}`}
-                            onClick={() => setListViewMode("gantt")}
-                          >
-                            {t(lang, "viewGantt")}
-                          </button>
-                        </div>
-                      )}
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, marginLeft: "auto" }}>
+                        <button type="button" className="btn btn-sm" onClick={() => void handleExportCsv()}>
+                          {t(lang, "exportCsv")}
+                        </button>
+                        {(listKind === "story" || listKind === "task") && (
+                          <div className="pill-tabs">
+                            <button
+                              type="button"
+                              className={`pill-tab ${listViewMode === "list" ? "active" : ""}`}
+                              onClick={() => setListViewMode("list")}
+                            >
+                              {t(lang, "viewList")}
+                            </button>
+                            <button
+                              type="button"
+                              className={`pill-tab ${listViewMode === "gantt" ? "active" : ""}`}
+                              onClick={() => setListViewMode("gantt")}
+                            >
+                              {t(lang, "viewGantt")}
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     </div>
                   )}
 
@@ -1227,6 +1378,20 @@ export const App: React.FC = () => {
                     <table className="table">
                       <thead>
                         <tr>
+                          {canEditProject && (
+                            <th style={{ width: 34, paddingRight: 4 }}>
+                              <input
+                                type="checkbox"
+                                className="row-check"
+                                checked={items.length > 0 && selectedIds.length === items.length}
+                                onChange={(e) => {
+                                  if (e.target.checked) setSelectedIds(items.map((it) => it.id));
+                                  else setSelectedIds([]);
+                                  setLastClickedIdx(null);
+                                }}
+                              />
+                            </th>
+                          )}
                           <th>#</th>
                           <th>{t(lang, "title")}</th>
                           <th>{t(lang, "status")}</th>
@@ -1241,19 +1406,57 @@ export const App: React.FC = () => {
                       <tbody>
                         {items.length === 0 ? (
                           <tr>
-                            <td colSpan={listKind === "bug" ? 9 : 7} className="muted" style={{ textAlign: "center", padding: 24 }}>
+                            <td
+                              colSpan={(listKind === "bug" ? 9 : 7) + (canEditProject ? 1 : 0)}
+                              className="muted"
+                              style={{ textAlign: "center", padding: 24 }}
+                            >
                               {t(lang, "noItems")}
                             </td>
                           </tr>
                         ) : (
-                          items.map((it) => (
-                            <tr key={it.id} className="clickable" onClick={() => setActiveItemId(it.id)}>
+                          items.map((it, idx) => {
+                            const isSelected = selectedIds.includes(it.id);
+                            return (
+                            <tr
+                              key={it.id}
+                              className={`clickable ${isSelected ? "row-selected" : ""}`}
+                              onClick={() => setActiveItemId(it.id)}
+                            >
+                              {canEditProject && (
+                                <td
+                                  style={{ width: 34, paddingRight: 4 }}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleRowSelection(it.id, idx, e.shiftKey);
+                                  }}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    className="row-check"
+                                    checked={isSelected}
+                                    onChange={() => {}}
+                                  />
+                                </td>
+                              )}
                               <td className="item-code">{it.project_key}-{it.seq}</td>
                               <td className="item-title-cell">
-                                {it.title}
-                                {it.child_count > 0 && <span className="muted"> ({it.child_count})</span>}
-                                {it.attachment_count > 0 && <span className="muted"> 📎{it.attachment_count}</span>}
-                                {it.comment_count > 0 && <span className="muted"> 💬{it.comment_count}</span>}
+                                <div>
+                                  {it.title}
+                                  {it.child_count > 0 && <span className="muted"> ({it.child_count})</span>}
+                                  {it.attachment_count > 0 && <span className="muted"> 📎{it.attachment_count}</span>}
+                                  {it.comment_count > 0 && <span className="muted"> 💬{it.comment_count}</span>}
+                                </div>
+                                {(it.module_name || (it.labels && it.labels.length > 0)) && (
+                                  <div className="sprint-chips" style={{ marginTop: 4 }}>
+                                    {it.module_name && <span className="module-chip">{it.module_name}</span>}
+                                    {it.labels?.map((lbl) => (
+                                      <span key={lbl.id} className="label-chip" style={labelChipStyle(lbl.color)}>
+                                        {lbl.name}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
                               </td>
                               <td>
                                 <span className={`badge ${statusBadgeClass(it.status)}`}>{tDynamic(lang, "status", it.status)}</span>
@@ -1289,11 +1492,90 @@ export const App: React.FC = () => {
                               </td>
                               <td className="muted">{formatTime(it.updated_at, lang)}</td>
                             </tr>
-                          ))
+                            );
+                          })
                         )}
                       </tbody>
                     </table>
                   </div>
+                  )}
+
+                  {canEditProject && selectedIds.length > 0 && !(listKind === "bug" && bugViewMode === "stats") && (
+                    <div className="batch-bar">
+                      <strong style={{ whiteSpace: "nowrap" }}>
+                        {t(lang, "batchSelectedPrefix")} {selectedIds.length} {t(lang, "batchSelectedSuffix")}
+                      </strong>
+                      <select className="select select-inline" value={batchStatus} onChange={(e) => setBatchStatus(e.target.value)}>
+                        <option value="">{t(lang, "batchSetStatus")}</option>
+                        {STATUSES_BY_KIND[listKind].map((st) => (
+                          <option key={st} value={st}>{tDynamic(lang, "status", st)}</option>
+                        ))}
+                      </select>
+                      <select className="select select-inline" value={batchAssignee} onChange={(e) => setBatchAssignee(e.target.value)}>
+                        <option value="">{t(lang, "batchSetAssignee")}</option>
+                        <option value="__unassigned">{t(lang, "unassigned")}</option>
+                        {members.map((m) => (
+                          <option key={m.user_id} value={m.user_id}>{m.display_name || m.username}</option>
+                        ))}
+                      </select>
+                      <select className="select select-inline" value={batchPriority} onChange={(e) => setBatchPriority(e.target.value)}>
+                        <option value="">{t(lang, "batchSetPriority")}</option>
+                        {(["p0", "p1", "p2", "p3"] as Priority[]).map((p) => (
+                          <option key={p} value={p}>{tDynamic(lang, "priority", p)}</option>
+                        ))}
+                      </select>
+                      {modules.length > 0 && (
+                        <select className="select select-inline" value={batchModule} onChange={(e) => setBatchModule(e.target.value)}>
+                          <option value="">{t(lang, "batchSetModule")}</option>
+                          <option value="__none">{t(lang, "noModule")}</option>
+                          {modules.map((m) => (
+                            <option key={m.id} value={m.id}>{m.name}</option>
+                          ))}
+                        </select>
+                      )}
+                      {labels.length > 0 && (
+                        <>
+                          <select className="select select-inline" value={batchAddLabel} onChange={(e) => setBatchAddLabel(e.target.value)}>
+                            <option value="">{t(lang, "batchAddLabel")}</option>
+                            {labels.map((l) => (
+                              <option key={l.id} value={l.id}>{l.name}</option>
+                            ))}
+                          </select>
+                          <select className="select select-inline" value={batchRemoveLabel} onChange={(e) => setBatchRemoveLabel(e.target.value)}>
+                            <option value="">{t(lang, "batchRemoveLabel")}</option>
+                            {labels.map((l) => (
+                              <option key={l.id} value={l.id}>{l.name}</option>
+                            ))}
+                          </select>
+                        </>
+                      )}
+                      {listKind !== "bug" && sprints.length > 0 && (
+                        <select className="select select-inline" value={batchAddSprint} onChange={(e) => setBatchAddSprint(e.target.value)}>
+                          <option value="">{t(lang, "batchAddSprint")}</option>
+                          {sprints.filter((s) => s.status !== "closed").map((s) => (
+                            <option key={s.id} value={s.id}>{s.name}</option>
+                          ))}
+                        </select>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={batchBusy}
+                        onClick={() => void applyBatchUpdate()}
+                      >
+                        {t(lang, "batchApply")}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => {
+                          setSelectedIds([]);
+                          setLastClickedIdx(null);
+                        }}
+                      >
+                        {t(lang, "batchClear")}
+                      </button>
+                    </div>
                   )}
                 </>
                 );
@@ -1312,6 +1594,8 @@ export const App: React.FC = () => {
           projectRole={projectDetail.my_role}
           members={members}
           sprints={sprints}
+          modules={modules}
+          labels={labels}
           onClose={() => setActiveItemId(null)}
           onChanged={() => void refreshCurrent()}
           onOpenItem={(id) => setActiveItemId(id)}
@@ -1330,11 +1614,14 @@ export const App: React.FC = () => {
           initialSprintId={sprintFilter && sprintFilter !== "backlog" ? sprintFilter : null}
           members={members}
           sprints={sprints}
+          modules={modules}
+          labels={labels}
           onClose={() => setCreateModal(null)}
           onCreated={() => {
             setCreateModal(null);
             void refreshCurrent();
           }}
+          onToast={showToast}
         />
       )}
 
@@ -1343,6 +1630,8 @@ export const App: React.FC = () => {
           lang={lang}
           project={currentProject}
           members={members}
+          modules={modules}
+          labels={labels}
           onClose={() => setShowProjectSettings(false)}
           onUpdated={() => void refreshCurrent()}
           onToast={showToast}
@@ -1353,6 +1642,8 @@ export const App: React.FC = () => {
             setProjectDetail(null);
             setMembers([]);
             setSprints([]);
+            setModules([]);
+            setLabels([]);
             setItems([]);
             setPage({ type: "dashboard" });
             showToast(t(lang, "projectDeleted"));

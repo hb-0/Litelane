@@ -351,6 +351,31 @@ export const BugStatsView: React.FC<Props> = ({
           )}
         </div>
       </div>
+
+      {data.by_module && data.by_module.some((m) => m.module_id !== null) && (
+        <div className="panel" style={{ marginTop: 14 }}>
+          <div className="panel-head">
+            <h2>{t(lang, "bugStatsByModule")}</h2>
+            <span className="muted">{t(lang, "bugStatsOpenOfTotal")}</span>
+          </div>
+          {data.by_module.map((row) => {
+            const pct = summary.total > 0 ? Math.round((row.total / summary.total) * 100) : 0;
+            return (
+              <div key={row.module_id ?? "__none"} className="bar-row">
+                <div className="bar-row-head">
+                  <span>{row.name || t(lang, "noModule")}</span>
+                  <span className="muted">
+                    <strong style={{ color: row.open > 0 ? "var(--danger)" : undefined }}>{row.open}</strong> / {row.total}
+                  </span>
+                </div>
+                <div className="bar-track">
+                  <div className="bar-fill" style={{ width: `${pct}%`, background: "var(--primary)" }} />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 };

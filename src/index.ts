@@ -28,16 +28,28 @@ import {
   uploadAttachment,
 } from "./routes/attachments";
 import {
+  batchUpdateWorkItems,
   createComment,
   createWorkItem,
   deleteComment,
   deleteWorkItem,
+  exportProjectItemsCsv,
   getBugStats,
   getDashboard,
   getWorkItem,
   listProjectItems,
   updateWorkItem,
 } from "./routes/items";
+import {
+  createLabel,
+  createModule,
+  deleteLabel,
+  deleteModule,
+  listLabels,
+  listModules,
+  updateLabel,
+  updateModule,
+} from "./routes/taxonomy";
 import {
   cleanupOldNotifications,
   createGlobalWebhook,
@@ -158,9 +170,35 @@ async function routeApi(req: Request, env: Env, url: URL, ctx?: ExecutionContext
     if (m === "DELETE") return deleteSprint(env, who, match[1]);
   }
 
+  // Modules & labels
+  match = p.match(/^\/api\/projects\/([^/]+)\/modules$/);
+  if (match) {
+    if (m === "GET") return listModules(env, who, match[1]);
+    if (m === "POST") return createModule(req, env, who, match[1]);
+  }
+  match = p.match(/^\/api\/modules\/([^/]+)$/);
+  if (match) {
+    if (m === "PATCH") return updateModule(req, env, who, match[1]);
+    if (m === "DELETE") return deleteModule(env, who, match[1]);
+  }
+  match = p.match(/^\/api\/projects\/([^/]+)\/labels$/);
+  if (match) {
+    if (m === "GET") return listLabels(env, who, match[1]);
+    if (m === "POST") return createLabel(req, env, who, match[1]);
+  }
+  match = p.match(/^\/api\/labels\/([^/]+)$/);
+  if (match) {
+    if (m === "PATCH") return updateLabel(req, env, who, match[1]);
+    if (m === "DELETE") return deleteLabel(env, who, match[1]);
+  }
+
   // Work items (Stories, Tasks, Bugs)
   match = p.match(/^\/api\/projects\/([^/]+)\/bug-stats$/);
   if (match && m === "GET") return getBugStats(req, env, who, match[1]);
+  match = p.match(/^\/api\/projects\/([^/]+)\/items\/batch$/);
+  if (match && m === "POST") return batchUpdateWorkItems(req, env, who, match[1]);
+  match = p.match(/^\/api\/projects\/([^/]+)\/items\/export\.csv$/);
+  if (match && m === "GET") return exportProjectItemsCsv(req, env, who, match[1]);
   match = p.match(/^\/api\/projects\/([^/]+)\/items$/);
   if (match) {
     if (m === "GET") return listProjectItems(req, env, who, match[1]);

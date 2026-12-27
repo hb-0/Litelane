@@ -1,7 +1,19 @@
 import React, { useState } from "react";
 import { apiFetch, uploadAttachmentFile } from "../api";
 import { t, tDynamic } from "../i18n";
-import type { ItemKind, Lang, ParentRef, Priority, ProjectMember, Severity, Sprint, WorkItem } from "../types";
+import type {
+  ItemKind,
+  Lang,
+  ParentRef,
+  Priority,
+  ProjectLabel,
+  ProjectMember,
+  ProjectModule,
+  Severity,
+  Sprint,
+  WorkItem,
+} from "../types";
+import { LabelPicker } from "./LabelPicker";
 import { MentionTextarea } from "./MentionTextarea";
 import { ParentPicker } from "./ParentPicker";
 import { SprintPicker } from "./SprintPicker";
@@ -14,8 +26,11 @@ interface Props {
   initialSprintId?: string | null;
   members: ProjectMember[];
   sprints: Sprint[];
+  modules: ProjectModule[];
+  labels: ProjectLabel[];
   onClose: () => void;
-  onCreated: (item: WorkItem) => void;
+  onCreated: (item?: WorkItem) => void;
+  onToast?: (msg: string) => void;
 }
 
 export const CreateItemModal: React.FC<Props> = ({
@@ -26,16 +41,23 @@ export const CreateItemModal: React.FC<Props> = ({
   initialSprintId = null,
   members,
   sprints,
+  modules,
+  labels,
   onClose,
   onCreated,
+  onToast,
 }) => {
   const [kind, setKind] = useState<ItemKind>(initialKind);
+  const [batchMode, setBatchMode] = useState(false);
+  const [batchTitles, setBatchTitles] = useState("");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [priority, setPriority] = useState<Priority>("p2");
   const [severity, setSeverity] = useState<Severity>("normal");
   const [assigneeId, setAssigneeId] = useState("");
   const [sprintIds, setSprintIds] = useState<string[]>(initialSprintId ? [initialSprintId] : []);
+  const [moduleId, setModuleId] = useState("");
+  const [labelIds, setLabelIds] = useState<string[]>([]);
   const [parent, setParent] = useState<ParentRef | null>(initialParent ?? null);
   const [estimateHours, setEstimateHours] = useState("");
   const [startDate, setStartDate] = useState("");
@@ -69,26 +91,61 @@ export const CreateItemModal: React.FC<Props> = ({
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    const commonBody = {
+      kind,
+      description: batchMode ? "" : description,
+      priority,
+      severity: kind === "bug" ? severity : null,
+      assignee_id: assigneeId || null,
+      ...(kind !== "bug" ? { sprint_ids: sprintIds } : {}),
+      module_id: moduleId || null,
+      label_ids: labelIds,
+      parent_id: kind === "story" ? null : parent?.id ?? null,
+      estimate_hours: estimateHours === "" ? null : Number(estimateHours),
+      start_date: kind === "bug" ? null : startDate || null,
+      due_date: dueDate || null,
+      attachment_ids: batchMode ? [] : attachmentIds,
+    };
+
+    if (batchMode) {
+      const titles = batchTitles
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 50);
+      if (titles.length === 0) return;
+      setSaving(true);
+      setError("");
+      let createdCount = 0;
+      try {
+        for (const itemTitle of titles) {
+          await apiFetch<{ item: WorkItem }>(`/api/projects/${projectId}/items`, {
+            method: "POST",
+            body: { ...commonBody, title: itemTitle.slice(0, 200) },
+          });
+          createdCount++;
+        }
+        onToast?.(`${t(lang, "batchCreatedToast")} ${createdCount}`);
+        onCreated();
+      } catch (err: any) {
+        setError(
+          createdCount > 0
+            ? `${t(lang, "batchCreatedToast")} ${createdCount}. ${err?.message ?? "Error"}`
+            : err?.message ?? "Error",
+        );
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
     if (!title.trim()) return;
     setSaving(true);
     setError("");
     try {
       const res = await apiFetch<{ item: WorkItem }>(`/api/projects/${projectId}/items`, {
         method: "POST",
-        body: {
-          kind,
-          title: title.trim(),
-          description,
-          priority,
-          severity: kind === "bug" ? severity : null,
-          assignee_id: assigneeId || null,
-          ...(kind !== "bug" ? { sprint_ids: sprintIds } : {}),
-          parent_id: kind === "story" ? null : parent?.id ?? null,
-          estimate_hours: estimateHours === "" ? null : Number(estimateHours),
-          start_date: kind === "bug" ? null : startDate || null,
-          due_date: dueDate || null,
-          attachment_ids: attachmentIds,
-        },
+        body: { ...commonBody, title: title.trim() },
       });
       onCreated(res.item);
     } catch (err: any) {
@@ -139,28 +196,82 @@ export const CreateItemModal: React.FC<Props> = ({
           </div>
 
           <div className="field">
-            <label>{t(lang, "title")} *</label>
-            <input
-              className="input"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              maxLength={200}
-              required
-              autoFocus
-            />
+            <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+              <span>{t(lang, "title")} *</span>
+              <span
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 5,
+                  fontWeight: 500,
+                  cursor: "pointer",
+                  fontSize: 12,
+                  color: "var(--muted)",
+                }}
+                onClick={() => setBatchMode((v) => !v)}
+              >
+                <input
+                  type="checkbox"
+                  checked={batchMode}
+                  onChange={(e) => setBatchMode(e.target.checked)}
+                  onClick={(e) => e.stopPropagation()}
+                />
+                {t(lang, "batchCreateToggle")}
+              </span>
+            </label>
+            {batchMode ? (
+              <textarea
+                className="textarea"
+                rows={4}
+                value={batchTitles}
+                onChange={(e) => setBatchTitles(e.target.value)}
+                placeholder={t(lang, "batchTitlesPlaceholder")}
+                required
+                autoFocus
+              />
+            ) : (
+              <input
+                className="input"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                maxLength={200}
+                required
+                autoFocus
+              />
+            )}
           </div>
 
-          <div className="field">
-            <label>{t(lang, "description")}</label>
-            <MentionTextarea
-              value={description}
-              onChange={setDescription}
-              members={members}
-              onPaste={handlePaste}
-              placeholder={t(lang, "markdownHint")}
-            />
-            <span className="field-hint">{uploading ? t(lang, "uploading") : t(lang, "markdownHint")}</span>
-          </div>
+          {!batchMode && (
+            <div className="field">
+              <label>{t(lang, "description")}</label>
+              <MentionTextarea
+                value={description}
+                onChange={setDescription}
+                members={members}
+                onPaste={handlePaste}
+                placeholder={t(lang, "markdownHint")}
+              />
+              <span className="field-hint">{uploading ? t(lang, "uploading") : t(lang, "markdownHint")}</span>
+            </div>
+          )}
+
+          {(modules.length > 0 || labels.length > 0) && (
+            <div className="row-2">
+              <div className="field">
+                <label>{t(lang, "module")}</label>
+                <select className="select" value={moduleId} onChange={(e) => setModuleId(e.target.value)}>
+                  <option value="">{t(lang, "noModule")}</option>
+                  {modules.map((m) => (
+                    <option key={m.id} value={m.id}>{m.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label>{t(lang, "labels")}</label>
+                <LabelPicker lang={lang} labels={labels} value={labelIds} onChange={setLabelIds} />
+              </div>
+            </div>
+          )}
 
           <div className="row-2">
             <div className="field">

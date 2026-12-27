@@ -1,13 +1,16 @@
 import React, { useEffect, useState } from "react";
 import { apiFetch } from "../api";
 import { t, tDynamic } from "../i18n";
-import type { Lang, ProjectMember, ProjectRole, ProjectSummary, User } from "../types";
+import type { Lang, ProjectLabel, ProjectMember, ProjectModule, ProjectRole, ProjectSummary, User } from "../types";
+import { TaxonomyManager } from "./TaxonomyManager";
 import { WebhookManager } from "./WebhookManager";
 
 interface Props {
   lang: Lang;
   project: ProjectSummary;
   members: ProjectMember[];
+  modules: ProjectModule[];
+  labels: ProjectLabel[];
   onClose: () => void;
   onUpdated: () => void;
   onDeleted: () => void;
@@ -18,6 +21,8 @@ export const ProjectSettingsModal: React.FC<Props> = ({
   lang,
   project,
   members,
+  modules,
+  labels,
   onClose,
   onUpdated,
   onDeleted,
@@ -199,6 +204,16 @@ export const ProjectSettingsModal: React.FC<Props> = ({
             ))}
           </div>
         </div>
+
+        {/* Modules & Labels */}
+        <TaxonomyManager
+          lang={lang}
+          projectId={project.id}
+          modules={modules}
+          labels={labels}
+          onChanged={onUpdated}
+          onError={setError}
+        />
 
         {/* Project-scoped Webhooks */}
         <WebhookManager

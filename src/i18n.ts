@@ -144,6 +144,20 @@ const ERROR_ZH_TO_EN: Record<string, string> = {
   "全局最多配置 10 个 Webhook": "At most 10 global webhooks can be configured",
   "手机号格式无效": "Invalid phone number format",
   "IM 成员 ID 格式无效": "Invalid IM user ID format",
+  "模块不存在": "Module not found",
+  "模块名称不能为空（最多 40 字）": "Module name is required (max 40 chars)",
+  "该模块名称已存在": "Module name already exists",
+  "单个项目最多创建 100 个模块": "A project can have at most 100 modules",
+  "所属模块不存在或不属于当前项目": "Module not found in this project",
+  "标签不存在": "Label not found",
+  "标签名称不能为空（最多 32 字）": "Label name is required (max 32 chars)",
+  "该标签名称已存在": "Label name already exists",
+  "标签颜色格式无效": "Invalid label color format",
+  "标签列表格式无效": "Invalid labels list",
+  "单个项目最多创建 100 个标签": "A project can have at most 100 labels",
+  "部分标签不存在或不属于当前项目": "One or more labels not found in this project",
+  "请先选择要批量操作的工作项": "Please select at least one work item",
+  "单次批量操作最多支持 100 条工作项": "Batch update supports at most 100 items at once",
 };
 
 export function localizeErrorMessage(message: string, lang: Lang): string {
