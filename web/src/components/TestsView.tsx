@@ -6,6 +6,7 @@ import type {
   Lang,
   ParentRef,
   Priority,
+  ProjectMember,
   ProjectModule,
   Sprint,
   TestCase,
@@ -14,6 +15,7 @@ import type {
   TestRunsResponse,
 } from "../types";
 import { ParentPicker } from "./ParentPicker";
+import { TestSubmissionsView } from "./TestSubmissionsView";
 
 export interface BugPrefillFromCase {
   title: string;
@@ -26,6 +28,7 @@ export interface BugPrefillFromCase {
 interface Props {
   lang: Lang;
   projectId: string;
+  members: ProjectMember[];
   sprints: Sprint[];
   modules: ProjectModule[];
   canEdit: boolean;
@@ -49,6 +52,7 @@ function runStatusBadge(status: TestRunStatus): string {
 export const TestsView: React.FC<Props> = ({
   lang,
   projectId,
+  members,
   sprints,
   modules,
   canEdit,
@@ -60,7 +64,7 @@ export const TestsView: React.FC<Props> = ({
   onError,
   refreshKey,
 }) => {
-  const [subTab, setSubTab] = useState<"library" | "runs">("library");
+  const [subTab, setSubTab] = useState<"submissions" | "library" | "runs">("submissions");
   const [cases, setCases] = useState<TestCase[]>([]);
   const [moduleFilter, setModuleFilter] = useState("");
   const [priorityFilter, setPriorityFilter] = useState("");
@@ -323,6 +327,13 @@ export const TestsView: React.FC<Props> = ({
         <div className="pill-tabs">
           <button
             type="button"
+            className={`pill-tab ${subTab === "submissions" ? "active" : ""}`}
+            onClick={() => setSubTab("submissions")}
+          >
+            {t(lang, "testSubmissions")}
+          </button>
+          <button
+            type="button"
             className={`pill-tab ${subTab === "library" ? "active" : ""}`}
             onClick={() => setSubTab("library")}
           >
@@ -343,6 +354,24 @@ export const TestsView: React.FC<Props> = ({
           </button>
         )}
       </div>
+
+      {/* Test Submissions */}
+      {subTab === "submissions" && (
+        <TestSubmissionsView
+          lang={lang}
+          projectId={projectId}
+          members={members}
+          sprints={sprints}
+          canEdit={canEdit}
+          canOwner={canOwner}
+          meId={meId}
+          refreshKey={refreshKey}
+          onOpenItem={onOpenItem}
+          onFileBug={onFileBug}
+          onToast={onToast}
+          onError={onError}
+        />
+      )}
 
       {/* Case Library */}
       {subTab === "library" && (

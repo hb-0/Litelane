@@ -3,6 +3,7 @@ import { apiFetch, formatTime } from "./api";
 import { AdminStorageView, AdminUsersView } from "./components/AdminUsersView";
 import { BugStatsView } from "./components/BugStatsView";
 import { CreateItemModal } from "./components/CreateItemModal";
+import { CreateSubmissionModal } from "./components/CreateSubmissionModal";
 import { GanttView } from "./components/GanttView";
 import { ItemDrawer } from "./components/ItemDrawer";
 import { KanbanView } from "./components/KanbanView";
@@ -130,6 +131,14 @@ export const App: React.FC = () => {
     moduleId?: string | null;
     caseId?: string | null;
   } | null>(null);
+  const [submissionModalItems, setSubmissionModalItems] = useState<Array<{
+    id: string;
+    project_key: string;
+    seq: number;
+    kind: "story" | "task";
+    title: string;
+    sprint_id?: string | null;
+  }> | null>(null);
   const [showNewProject, setShowNewProject] = useState(false);
   const [newProjKey, setNewProjKey] = useState("");
   const [newProjName, setNewProjName] = useState("");
@@ -1190,6 +1199,7 @@ export const App: React.FC = () => {
                 <TestsView
                   lang={lang}
                   projectId={currentProject.id}
+                  members={members}
                   sprints={sprints}
                   modules={modules}
                   canEdit={canEditProject}
@@ -1634,6 +1644,27 @@ export const App: React.FC = () => {
                       >
                         {t(lang, "batchApply")}
                       </button>
+                      {testsEnabled && (listKind === "story" || listKind === "task") && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => {
+                            const picked = items
+                              .filter((it) => selectedIds.includes(it.id) && (it.kind === "story" || it.kind === "task"))
+                              .map((it) => ({
+                                id: it.id,
+                                project_key: it.project_key,
+                                seq: it.seq,
+                                kind: it.kind as "story" | "task",
+                                title: it.title,
+                                sprint_id: it.sprint_id,
+                              }));
+                            if (picked.length > 0) setSubmissionModalItems(picked);
+                          }}
+                        >
+                          {t(lang, "newSubmission")}
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="btn btn-ghost btn-sm"
@@ -1670,7 +1701,25 @@ export const App: React.FC = () => {
           onChanged={() => void refreshCurrent()}
           onOpenItem={(id) => setActiveItemId(id)}
           onCreateChild={(kind, parent) => setCreateModal({ kind, parent })}
+          onSubmitForTest={(subItem) => setSubmissionModalItems([subItem])}
           onLightbox={(src) => setLightboxSrc(src)}
+          onToast={showToast}
+        />
+      )}
+
+      {submissionModalItems && projectDetail && (
+        <CreateSubmissionModal
+          lang={lang}
+          projectId={projectDetail.id}
+          members={members}
+          sprints={sprints}
+          initialItems={submissionModalItems}
+          onClose={() => setSubmissionModalItems(null)}
+          onCreated={() => {
+            setSubmissionModalItems(null);
+            setSelectedIds([]);
+            void refreshCurrent();
+          }}
           onToast={showToast}
         />
       )}

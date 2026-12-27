@@ -327,6 +327,9 @@ const DICT = {
   notif_bug_reopen: { zh: "重新激活了缺陷", en: "reopened bug" },
   notif_mention: { zh: "提及了你", en: "mentioned you in" },
   notif_comment: { zh: "发表了新评论", en: "commented on" },
+  notif_test_submit: { zh: "发起了提测单，请你测试", en: "submitted for testing:" },
+  notif_test_reject: { zh: "打回了提测单", en: "rejected test submission:" },
+  notif_test_pass: { zh: "标记提测通过", en: "passed test submission:" },
   webhooks: { zh: "群机器人 Webhook", en: "Chat Webhooks" },
   webhookDesc: {
     zh: "支持飞书、企业微信、钉钉、Slack 群机器人及通用 JSON 推送。",
@@ -366,6 +369,9 @@ const DICT = {
   ev_bug_reopen: { zh: "Bug 重新激活", en: "Bug Reopened" },
   ev_mention: { zh: "@ 提及", en: "@Mention" },
   ev_comment: { zh: "新评论", en: "Comment" },
+  ev_test_submit: { zh: "发起提测", en: "Test Submit" },
+  ev_test_reject: { zh: "提测打回", en: "Test Reject" },
+  ev_test_pass: { zh: "提测通过", en: "Test Pass" },
 
   // Phase 2: Modules, Labels, Batch & CSV
   module: { zh: "模块", en: "Module" },
@@ -462,6 +468,31 @@ const DICT = {
   caseBugExpectedLabel: { zh: "预期结果", en: "Expected Result" },
   caseBugNoteLabel: { zh: "本次失败备注", en: "Failure Note" },
   caseBugActualLabel: { zh: "实际结果（请补充现象或粘贴截图）", en: "Actual Result (add details or paste screenshot)" },
+
+  // Test Submissions
+  testSubmissions: { zh: "提测单", en: "Submissions" },
+  newSubmission: { zh: "发起提测", en: "Submit for Test" },
+  submitForTestShort: { zh: "提测", en: "Submit QA" },
+  submissionTitle: { zh: "提测标题", en: "Submission Title" },
+  submissionEnv: { zh: "环境 / 版本 / 分支", en: "Environment / Version / Branch" },
+  submissionEnvPlaceholder: { zh: "例如：test 环境 · v1.2.3 · feat-pay", en: "e.g. staging · v1.2.3 · feat-pay" },
+  submissionNotes: { zh: "提测说明（变更点 / 自测情况）", en: "Notes (changes / self-test)" },
+  submissionAssignee: { zh: "测试负责人", en: "Test Owner" },
+  submissionItems: { zh: "本次提测内容（支持需求 / 任务混选或单选任务）", en: "Items to Test (Stories & Tasks)" },
+  submissionCreatedToast: { zh: "提测单已发起并通知测试负责人", en: "Submitted for test and notified QA" },
+  sub_pending: { zh: "待接测", en: "Pending" },
+  sub_testing: { zh: "测试中", en: "Testing" },
+  sub_rejected: { zh: "已打回", en: "Rejected" },
+  sub_passed: { zh: "已通过", en: "Passed" },
+  acceptTest: { zh: "接收测试", en: "Accept" },
+  rejectTest: { zh: "打回", en: "Reject" },
+  passTest: { zh: "通过", en: "Pass" },
+  rejectReasonPrompt: { zh: "请输入打回原因（可选）：", en: "Rejection reason (optional):" },
+  acceptedSyncedToast: { zh: "已接测", en: "Accepted for testing" },
+  submissionRelatedCases: { zh: "关联验收用例", en: "Related Test Cases" },
+  submissionRelatedBugs: { zh: "关联缺陷", en: "Related Bugs" },
+  submissionNoCasesHint: { zh: "暂无关联测试用例（不影响提测流转，可直接点击「提 Bug」）", en: "No linked test cases (submissions work fine without cases)." },
+  selectItemsHint: { zh: "请勾选本次要提测的需求或任务", en: "Select stories or tasks to submit" },
 } as const;
 
 export type DictKey = keyof typeof DICT;

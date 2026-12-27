@@ -37,6 +37,7 @@ interface Props {
   onChanged: () => void;
   onOpenItem: (id: string) => void;
   onCreateChild: (kind: ItemKind, parent: ParentRef) => void;
+  onSubmitForTest?: (item: { id: string; project_key: string; seq: number; kind: "story" | "task"; title: string; sprint_id?: string | null }) => void;
   onLightbox: (src: string) => void;
   onToast: (msg: string) => void;
 }
@@ -55,6 +56,7 @@ export const ItemDrawer: React.FC<Props> = ({
   onChanged,
   onOpenItem,
   onCreateChild,
+  onSubmitForTest,
   onLightbox,
   onToast,
 }) => {
@@ -460,6 +462,23 @@ export const ItemDrawer: React.FC<Props> = ({
             )}
           </div>
           <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+            {item && canEdit && testsEnabled && (item.kind === "story" || item.kind === "task") && onSubmitForTest && (
+              <button
+                className="btn btn-sm"
+                onClick={() =>
+                  onSubmitForTest({
+                    id: item.id,
+                    project_key: item.project_key,
+                    seq: item.seq,
+                    kind: item.kind as "story" | "task",
+                    title: item.title,
+                    sprint_id: item.sprint_id,
+                  })
+                }
+              >
+                {t(lang, "submitForTestShort")}
+              </button>
+            )}
             {item && canEdit && item.kind === "bug" && item.status !== "resolved" && item.status !== "closed" && (
               <button className="btn btn-sm btn-primary" onClick={openResolvePanel}>
                 {t(lang, "resolveBug")}

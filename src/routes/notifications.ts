@@ -7,16 +7,36 @@ import type { Env } from "../env";
 import { fail, json, newId, now, readJson } from "../http";
 import { requireProjectAccess } from "./projects";
 
-export type NotificationKind = "assigned" | "bug_verify" | "bug_reopen" | "mention" | "comment";
+export type NotificationKind =
+  | "assigned"
+  | "bug_verify"
+  | "bug_reopen"
+  | "mention"
+  | "comment"
+  | "test_submit"
+  | "test_reject"
+  | "test_pass";
 export type WebhookProvider = "feishu" | "wecom" | "dingtalk" | "slack" | "generic";
 
 export const WEBHOOK_PROVIDERS: readonly WebhookProvider[] = ["feishu", "wecom", "dingtalk", "slack", "generic"];
-export const WEBHOOK_EVENTS: readonly NotificationKind[] = ["assigned", "bug_verify", "bug_reopen", "mention", "comment"];
+export const WEBHOOK_EVENTS: readonly NotificationKind[] = [
+  "assigned",
+  "bug_verify",
+  "bug_reopen",
+  "mention",
+  "comment",
+  "test_submit",
+  "test_reject",
+  "test_pass",
+];
 
 const NOTIF_PRIORITY: Record<NotificationKind, number> = {
   mention: 4,
   bug_verify: 3,
   bug_reopen: 3,
+  test_submit: 3,
+  test_reject: 3,
+  test_pass: 2,
   assigned: 2,
   comment: 1,
 };
@@ -290,6 +310,9 @@ const EVENT_LABEL_ZH: Record<NotificationKind | "test", string> = {
   bug_reopen: "重新激活了缺陷",
   mention: "在工作项中 @ 提及了成员",
   comment: "发表了新评论",
+  test_submit: "发起了提测单",
+  test_reject: "打回了提测单",
+  test_pass: "标记提测通过",
   test: "发送了 Webhook 测试消息",
 };
 

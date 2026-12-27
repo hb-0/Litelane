@@ -43,6 +43,13 @@ import {
   updateWorkItem,
 } from "./routes/items";
 import {
+  createTestSubmission,
+  deleteTestSubmission,
+  getTestSubmission,
+  listTestSubmissions,
+  updateTestSubmission,
+} from "./routes/submissions";
+import {
   createLabel,
   createModule,
   deleteLabel,
@@ -226,6 +233,19 @@ async function routeApi(req: Request, env: Env, url: URL, ctx?: ExecutionContext
     if (m === "GET") return getWorkItem(env, who, match[1]);
     if (m === "PATCH") return updateWorkItem(req, env, who, match[1], ctx);
     if (m === "DELETE") return deleteWorkItem(env, who, match[1]);
+  }
+
+  // Test submissions (supports stories, tasks, or mixed batches)
+  match = p.match(/^\/api\/projects\/([^/]+)\/test-submissions$/);
+  if (match) {
+    if (m === "GET") return listTestSubmissions(req, env, who, match[1]);
+    if (m === "POST") return createTestSubmission(req, env, who, match[1], ctx);
+  }
+  match = p.match(/^\/api\/test-submissions\/([^/]+)$/);
+  if (match) {
+    if (m === "GET") return getTestSubmission(env, who, match[1]);
+    if (m === "PATCH") return updateTestSubmission(req, env, who, match[1], ctx);
+    if (m === "DELETE") return deleteTestSubmission(env, who, match[1]);
   }
 
   // Test cases & sprint test runs

@@ -3,8 +3,24 @@ import { apiFetch } from "../api";
 import { t, tDynamic } from "../i18n";
 import type { Lang, NotificationKind, ProjectWebhook, WebhookProvider } from "../types";
 
-const ALL_WEBHOOK_EVENTS: readonly NotificationKind[] = ["assigned", "bug_verify", "bug_reopen", "mention", "comment"];
-const DEFAULT_WEBHOOK_EVENTS: NotificationKind[] = ["assigned", "bug_verify", "bug_reopen", "mention"];
+const ALL_WEBHOOK_EVENTS: readonly NotificationKind[] = [
+  "assigned",
+  "bug_verify",
+  "bug_reopen",
+  "mention",
+  "comment",
+  "test_submit",
+  "test_reject",
+  "test_pass",
+];
+const DEFAULT_WEBHOOK_EVENTS: NotificationKind[] = [
+  "assigned",
+  "bug_verify",
+  "bug_reopen",
+  "mention",
+  "test_submit",
+  "test_reject",
+];
 
 interface Props {
   lang: Lang;

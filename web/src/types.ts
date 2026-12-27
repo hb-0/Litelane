@@ -7,7 +7,15 @@ export type SystemRole = "admin" | "project_admin" | "member";
 export type ProjectRole = "owner" | "member" | "viewer";
 export type SprintStatus = "planned" | "active" | "closed";
 export type KanbanColumn = "todo" | "in_progress" | "review" | "done";
-export type NotificationKind = "assigned" | "bug_verify" | "bug_reopen" | "mention" | "comment";
+export type NotificationKind =
+  | "assigned"
+  | "bug_verify"
+  | "bug_reopen"
+  | "mention"
+  | "comment"
+  | "test_submit"
+  | "test_reject"
+  | "test_pass";
 export type WebhookProvider = "feishu" | "wecom" | "dingtalk" | "slack" | "generic";
 
 export interface SystemStatus {
@@ -307,6 +315,69 @@ export interface TestRunsResponse {
     pass_rate: number;
   };
   runs: TestRunRow[];
+}
+
+export type SubmissionStatus = "pending" | "testing" | "rejected" | "passed";
+
+export interface SubmissionItemRef {
+  id: string;
+  seq: number;
+  kind: "story" | "task";
+  title: string;
+  status: string;
+  parent_id: string | null;
+  module_id: string | null;
+}
+
+export interface TestSubmission {
+  id: string;
+  project_id: string;
+  project_key: string;
+  project_name: string;
+  seq: number;
+  sprint_id: string | null;
+  sprint_name: string | null;
+  title: string;
+  env_version: string;
+  notes: string;
+  status: SubmissionStatus;
+  submitter_id: string;
+  submitter_username: string;
+  submitter_name: string;
+  assignee_id: string | null;
+  assignee_username: string | null;
+  assignee_name: string | null;
+  reject_reason: string;
+  items: SubmissionItemRef[];
+  created_at: number;
+  updated_at: number;
+}
+
+export interface TestSubmissionDetail {
+  submission: TestSubmission;
+  cases: Array<{
+    id: string;
+    seq: number;
+    title: string;
+    priority: Priority;
+    story_id: string | null;
+    module_id: string | null;
+    module_name: string | null;
+    precondition: string;
+    steps: string;
+    expected: string;
+    open_bug_count: number;
+  }>;
+  bugs: Array<{
+    id: string;
+    seq: number;
+    title: string;
+    status: string;
+    priority: Priority;
+    severity: Severity | null;
+    parent_id: string | null;
+    project_key: string;
+  }>;
 }
 
 export interface WorkItemDetail {

@@ -1816,4 +1816,149 @@ describe("Phase 4: lightweight test cases, sprint runs & bug linking", () => {
     expect(bugAfter.status).toBe(200);
     expect(bugAfter.json.source_case).toBeNull();
   });
+
+  it("supports lightweight test submissions for tasks alone, zero-case flow, reject/accept/pass & notifications", async () => {
+    const adminLogin = await api("/api/auth/login", {
+      method: "POST",
+      body: { username: "alice", password: "password123" },
+    });
+    expect(adminLogin.status).toBe(200);
+    const adminToken = adminLogin.json.token as string;
+
+    const createAndLogin = async (username: string, display_name: string) => {
+      const u = await api("/api/users", {
+        method: "POST",
+        token: adminToken,
+        body: { username, password: "password123", display_name },
+      });
+      const l = await api("/api/auth/login", {
+        method: "POST",
+        body: { username, password: "password123" },
+      });
+      return { id: u.json.user.id as string, token: l.json.token as string };
+    };
+
+    const dev = await createAndLogin("sub_dev", "Sub Dev");
+    const qa = await createAndLogin("sub_qa", "Sub QA");
+    const viewer = await createAndLogin("sub_view", "Sub Viewer");
+
+    const proj = await api("/api/projects", {
+      method: "POST",
+      token: adminToken,
+      body: { key: "SUB", name: "Submission Demo" },
+    });
+    const projectId = proj.json.project.id as string;
+    await api(`/api/projects/${projectId}/members`, { method: "POST", token: adminToken, body: { user_id: dev.id, role: "member" } });
+    await api(`/api/projects/${projectId}/members`, { method: "POST", token: adminToken, body: { user_id: qa.id, role: "member" } });
+    await api(`/api/projects/${projectId}/members`, { method: "POST", token: adminToken, body: { user_id: viewer.id, role: "viewer" } });
+
+    const sp = await api(`/api/projects/${projectId}/sprints`, {
+      method: "POST",
+      token: adminToken,
+      body: { name: "Sprint SUB", status: "active" },
+    });
+    const spId = sp.json.sprint.id as string;
+
+    const story = await api(`/api/projects/${projectId}/items`, {
+      method: "POST",
+      token: dev.token,
+      body: { kind: "story", title: "Big payment story", sprint_ids: [spId] },
+    });
+    const storyId = story.json.item.id as string;
+
+    const task1 = await api(`/api/projects/${projectId}/items`, {
+      method: "POST",
+      token: dev.token,
+      body: { kind: "task", title: "Backend API part", parent_id: storyId, sprint_ids: [spId] },
+    });
+    const task1Id = task1.json.item.id as string;
+
+    // 1. Submit task1 alone when project has ZERO test cases
+    expect(
+      (await api(`/api/projects/${projectId}/test-submissions`, {
+        method: "POST",
+        token: viewer.token,
+        body: { title: "Forbidden", item_ids: [task1Id] },
+      })).status,
+    ).toBe(403);
+
+    const sub1 = await api(`/api/projects/${projectId}/test-submissions`, {
+      method: "POST",
+      token: dev.token,
+      body: {
+        title: "Batch 1: API only",
+        sprint_id: spId,
+        env_version: "staging v1.0",
+        notes: "Self-tested with Postman",
+        assignee_id: qa.id,
+        item_ids: [task1Id],
+      },
+    });
+    expect(sub1.status).toBe(201);
+    expect(sub1.json.submission.seq).toBe(1);
+    expect(sub1.json.submission.status).toBe("pending");
+    expect(sub1.json.submission.items).toHaveLength(1);
+    expect(sub1.json.submission.items[0].kind).toBe("task");
+    const sub1Id = sub1.json.submission.id as string;
+
+    // QA receives test_submit notification
+    const qaNotifs = await api("/api/notifications", { token: qa.token });
+    expect(qaNotifs.json.unread_count).toBeGreaterThanOrEqual(1);
+    expect(qaNotifs.json.notifications[0].kind).toBe("test_submit");
+
+    // Detail works cleanly with zero cases
+    const d0 = await api(`/api/test-submissions/${sub1Id}`, { token: viewer.token });
+    expect(d0.status).toBe(200);
+    expect(d0.json.cases).toEqual([]);
+
+    // 2. Reject with reason -> dev gets test_reject notification
+    const rej = await api(`/api/test-submissions/${sub1Id}`, {
+      method: "PATCH",
+      token: qa.token,
+      body: { status: "rejected", reject_reason: "Smoke test 500 on staging" },
+    });
+    expect(rej.status).toBe(200);
+    expect(rej.json.submission.status).toBe("rejected");
+    expect(rej.json.submission.reject_reason).toBe("Smoke test 500 on staging");
+
+    const devNotif1 = await api("/api/notifications", { token: dev.token });
+    expect(devNotif1.json.notifications[0].kind).toBe("test_reject");
+
+    // 3. Add a test case to parent story, then QA accepts submission with sync_cases: true
+    await api(`/api/projects/${projectId}/test-cases`, {
+      method: "POST",
+      token: qa.token,
+      body: { title: "Payment happy path", story_id: storyId },
+    });
+
+    const acc = await api(`/api/test-submissions/${sub1Id}`, {
+      method: "PATCH",
+      token: qa.token,
+      body: { status: "testing", sync_cases: true },
+    });
+    expect(acc.status).toBe(200);
+    expect(acc.json.submission.status).toBe("testing");
+    expect(acc.json.synced_cases).toBe(1);
+
+    // Detail now automatically surfaces parent story's test case for the submitted task
+    const d1 = await api(`/api/test-submissions/${sub1Id}`, { token: viewer.token });
+    expect(d1.json.cases).toHaveLength(1);
+    expect(d1.json.cases[0].title).toBe("Payment happy path");
+
+    // 4. QA marks passed -> dev gets test_pass notification
+    const pass = await api(`/api/test-submissions/${sub1Id}`, {
+      method: "PATCH",
+      token: qa.token,
+      body: { status: "passed" },
+    });
+    expect(pass.status).toBe(200);
+    expect(pass.json.submission.status).toBe("passed");
+
+    const devNotif2 = await api("/api/notifications", { token: dev.token });
+    expect(devNotif2.json.notifications[0].kind).toBe("test_pass");
+
+    // 5. Non-submitter member cannot delete; submitter can delete
+    expect((await api(`/api/test-submissions/${sub1Id}`, { method: "DELETE", token: qa.token })).status).toBe(403);
+    expect((await api(`/api/test-submissions/${sub1Id}`, { method: "DELETE", token: dev.token })).status).toBe(200);
+  });
 });

@@ -169,6 +169,12 @@ const ERROR_ZH_TO_EN: Record<string, string> = {
   "请先选择要加入测试的用例": "Please select at least one test case",
   "无效的测试执行状态": "Invalid test run status",
   "测试执行记录不存在": "Test run record not found",
+  "提测单不存在": "Test submission not found",
+  "提测标题不能为空（最多 120 字）": "Submission title is required (max 120 chars)",
+  "请至少选择一个需求或任务进行提测": "Select at least one story or task to submit",
+  "所选需求或任务不存在": "Selected stories or tasks not found",
+  "测试负责人不是该项目成员": "Test assignee is not a member of this project",
+  "无效的提测单状态": "Invalid submission status",
 };
 
 export function localizeErrorMessage(message: string, lang: Lang): string {
