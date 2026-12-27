@@ -493,6 +493,9 @@ export const App: React.FC = () => {
   const canEditProject = currentProject ? currentProject.my_role !== "viewer" || me.role === "admin" : false;
   const canOwnerProject = currentProject ? currentProject.my_role === "owner" || me.role === "admin" : false;
   const listKind: ItemKind | null = tab === "stories" ? "story" : tab === "tasks" ? "task" : tab === "bugs" ? "bug" : null;
+  const storageTip = status
+    ? `${t(lang, "storageMode")}\n${t(lang, status.storage_backend === "r2" ? "storageR2" : "storageDo")}`
+    : "";
 
   return (
     <div className="shell">
@@ -504,7 +507,13 @@ export const App: React.FC = () => {
             <span>Litelane</span>
           </div>
           {status && (
-            <span className="badge badge-muted" title={t(lang, "storageMode")}>
+            <span
+              className="badge badge-muted tooltip-end"
+              data-tooltip={storageTip}
+              aria-label={storageTip.replace("\n", lang === "zh" ? "：" : ": ")}
+              role="note"
+              tabIndex={0}
+            >
               {status.storage_backend.toUpperCase()}
             </span>
           )}
