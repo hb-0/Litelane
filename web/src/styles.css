@@ -1612,7 +1612,99 @@ a:hover { text-decoration: underline; }
   pointer-events: none;
 }
 
+/* iPad-style two-column Project Settings modal */
+.modal-settings {
+  max-width: 820px;
+  height: min(600px, 86vh);
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.modal-settings-head {
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+}
+.modal-settings-head h2 { margin: 0; font-size: 16.5px; }
+.modal-settings-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 185px minmax(0, 1fr);
+}
+.modal-settings-nav {
+  background: var(--surface-low);
+  border-right: 1px solid var(--border);
+  padding: 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+}
+.modal-settings-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  padding: 8px 11px;
+  border-radius: 8px;
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.modal-settings-item:hover { background: var(--hover); }
+.modal-settings-item.active {
+  background: var(--primary-c);
+  color: var(--on-primary-c);
+  font-weight: 600;
+}
+.modal-settings-item.danger { color: var(--danger); }
+.modal-settings-item.danger.active {
+  background: var(--danger-c);
+  color: var(--danger);
+}
+.modal-settings-sep {
+  height: 1px;
+  background: var(--border);
+  margin: 8px 6px;
+}
+.modal-settings-pane {
+  padding: 18px 22px 24px;
+  overflow-y: auto;
+  min-width: 0;
+}
+.settings-pane-title {
+  margin: 0 0 14px;
+  font-size: 15px;
+  font-weight: 700;
+}
+.settings-embed .drawer-section {
+  margin-top: 0 !important;
+  padding-top: 0;
+  border-top: none;
+}
+.settings-embed .drawer-section h3 {
+  font-size: 15px;
+  margin-bottom: 12px;
+}
+
 @media (max-width: 860px) {
+  .modal-settings { height: 90vh; }
+  .modal-settings-body { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+  .modal-settings-nav {
+    flex-direction: row;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+    overflow-x: auto;
+    padding: 8px;
+  }
+  .modal-settings-item { width: auto; white-space: nowrap; }
+  .modal-settings-sep { width: 1px; height: 22px; margin: 4px 2px; align-self: center; }
   .shell { flex-direction: column; }
   .sidebar { width: 100%; height: auto; border-right: none; border-bottom: 1px solid var(--border); }
   .drawer-body { grid-template-columns: 1fr; }

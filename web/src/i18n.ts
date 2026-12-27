@@ -426,6 +426,12 @@ const DICT = {
 
   // Phase 4: Test Cases & Sprint Runs
   enableTestsSetting: { zh: "启用测试管理（显示「测试」页签与需求验收用例）", en: "Enable Test Management (Tests tab & story cases)" },
+  settingsTabGeneral: { zh: "基础信息", en: "General" },
+  settingsTabTests: { zh: "测试管理", en: "Testing" },
+  testsSettingDesc: {
+    zh: "开启后会在项目顶栏显示「测试」页签（用例库与迭代执行），并在需求详情中显示「验收用例」区块。切换后立即生效。",
+    en: "When enabled, shows the Tests tab (case library & sprint execution) and Acceptance Cases inside stories. Takes effect immediately.",
+  },
   testLibrary: { zh: "用例库", en: "Case Library" },
   testRuns: { zh: "迭代执行", en: "Sprint Execution" },
   newTestCase: { zh: "新建用例", en: "New Case" },

@@ -17,6 +17,8 @@ interface Props {
   onToast?: (msg: string) => void;
 }
 
+type SettingsSection = "general" | "members" | "taxonomy" | "testing" | "webhooks" | "danger";
+
 export const ProjectSettingsModal: React.FC<Props> = ({
   lang,
   project,
@@ -28,12 +30,14 @@ export const ProjectSettingsModal: React.FC<Props> = ({
   onDeleted,
   onToast,
 }) => {
+  const [section, setSection] = useState<SettingsSection>("general");
   const [name, setName] = useState(project.name);
   const [description, setDescription] = useState(project.description);
   const [status, setStatus] = useState<"active" | "archived">(project.status);
   const [testsEnabled, setTestsEnabled] = useState(
     project.tests_enabled === undefined ? true : Boolean(project.tests_enabled),
   );
+  const [togglingTests, setTogglingTests] = useState(false);
   const [allUsers, setAllUsers] = useState<User[]>([]);
   const [addUserId, setAddUserId] = useState("");
   const [addRole, setAddRole] = useState<ProjectRole>("member");
@@ -56,14 +60,31 @@ export const ProjectSettingsModal: React.FC<Props> = ({
     try {
       await apiFetch(`/api/projects/${project.id}`, {
         method: "PATCH",
-        body: { name: name.trim(), description: description.trim(), status, tests_enabled: testsEnabled },
+        body: { name: name.trim(), description: description.trim(), status },
       });
       onUpdated();
-      onClose();
+      onToast?.(t(lang, "save"));
     } catch (err: any) {
       setError(err?.message ?? "Save failed");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function toggleTestsEnabled(nextVal: boolean) {
+    setTogglingTests(true);
+    setError("");
+    try {
+      await apiFetch(`/api/projects/${project.id}`, {
+        method: "PATCH",
+        body: { tests_enabled: nextVal },
+      });
+      setTestsEnabled(nextVal);
+      onUpdated();
+    } catch (err: any) {
+      setError(err?.message ?? "Save failed");
+    } finally {
+      setTogglingTests(false);
     }
   }
 
@@ -123,168 +144,234 @@ export const ProjectSettingsModal: React.FC<Props> = ({
   const memberSet = new Set(members.map((m) => m.user_id));
   const candidates = allUsers.filter((u) => !memberSet.has(u.id));
 
+  const navItems: Array<{ key: SettingsSection; label: string; danger?: boolean }> = [
+    { key: "general", label: t(lang, "settingsTabGeneral") },
+    { key: "members", label: `${t(lang, "members")} (${members.length})` },
+    { key: "taxonomy", label: t(lang, "manageTaxonomy") },
+    { key: "testing", label: t(lang, "settingsTabTests") },
+    { key: "webhooks", label: "Webhook" },
+    { key: "danger", label: t(lang, "dangerZone"), danger: true },
+  ];
+
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-head">
+      <div className="modal modal-settings" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-settings-head">
           <h2>{t(lang, "projectSettings")} ({project.key})</h2>
           <button className="btn btn-ghost btn-sm" onClick={onClose}>✕</button>
         </div>
-        {error && <div className="error-banner">{error}</div>}
 
-        <form onSubmit={saveProject}>
-          <div className="field">
-            <label>{t(lang, "projectName")}</label>
-            <input className="input" value={name} onChange={(e) => setName(e.target.value)} required />
-          </div>
-          <div className="field">
-            <label>{t(lang, "description")}</label>
-            <textarea className="textarea" value={description} onChange={(e) => setDescription(e.target.value)} />
-          </div>
-          <div className="field">
-            <label>{t(lang, "projectStatus")}</label>
-            <select className="select" value={status} onChange={(e) => setStatus(e.target.value as "active" | "archived")}>
-              <option value="active">{t(lang, "active")}</option>
-              <option value="archived">{t(lang, "archived")}</option>
-            </select>
-          </div>
-          <div className="field">
-            <label style={{ display: "inline-flex", alignItems: "center", gap: 8, cursor: "pointer", fontWeight: 500 }}>
-              <input
-                type="checkbox"
-                className="row-check"
-                checked={testsEnabled}
-                onChange={(e) => setTestsEnabled(e.target.checked)}
-              />
-              <span>{t(lang, "enableTestsSetting")}</span>
-            </label>
-          </div>
-          <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 18 }}>
-            <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>{t(lang, "save")}</button>
-          </div>
-        </form>
-
-        <div className="drawer-section" style={{ marginTop: 12 }}>
-          <h3><span>{t(lang, "members")} ({members.length})</span></h3>
-          {candidates.length > 0 && (
-            <form onSubmit={addMember} style={{ display: "flex", gap: 8, marginBottom: 12 }}>
-              <select className="select" value={addUserId} onChange={(e) => setAddUserId(e.target.value)}>
-                <option value="">{t(lang, "addMember")}...</option>
-                {candidates.map((u) => (
-                  <option key={u.id} value={u.id}>{u.display_name || u.username} (@{u.username})</option>
-                ))}
-              </select>
-              <select className="select select-inline" value={addRole} onChange={(e) => setAddRole(e.target.value as ProjectRole)}>
-                <option value="member">{tDynamic(lang, "role", "member")}</option>
-                <option value="owner">{tDynamic(lang, "role", "owner")}</option>
-                <option value="viewer">{tDynamic(lang, "role", "viewer")}</option>
-              </select>
-              <button type="submit" className="btn btn-primary btn-sm" disabled={!addUserId}>+</button>
-            </form>
-          )}
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            {members.map((m) => (
-              <div
-                key={m.user_id}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 8,
-                  padding: "6px 10px",
-                  borderRadius: 8,
-                  border: "1px solid var(--border)",
-                }}
-              >
-                <div>
-                  <strong>{m.display_name || m.username}</strong>{" "}
-                  <span className="muted">@{m.username}</span>
-                </div>
-                <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                  <select
-                    className="select select-inline"
-                    value={m.role}
-                    onChange={(e) => updateRole(m.user_id, e.target.value as ProjectRole)}
-                  >
-                    <option value="owner">{tDynamic(lang, "role", "owner")}</option>
-                    <option value="member">{tDynamic(lang, "role", "member")}</option>
-                    <option value="viewer">{tDynamic(lang, "role", "viewer")}</option>
-                  </select>
-                  <button className="btn btn-xs btn-danger" onClick={() => removeMember(m.user_id)}>
-                    {t(lang, "remove")}
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Modules & Labels */}
-        <TaxonomyManager
-          lang={lang}
-          projectId={project.id}
-          modules={modules}
-          labels={labels}
-          onChanged={onUpdated}
-          onError={setError}
-        />
-
-        {/* Project-scoped Webhooks */}
-        <WebhookManager
-          lang={lang}
-          scope="project"
-          projectId={project.id}
-          onToast={onToast}
-          onError={setError}
-        />
-
-        <div className="drawer-section" style={{ marginTop: 18 }}>
-          <h3 style={{ color: "var(--danger)" }}><span>{t(lang, "dangerZone")}</span></h3>
-          <p className="muted" style={{ margin: "0 0 10px" }}>{t(lang, "deleteProjectHint")}</p>
-          {!confirmDeleteOpen ? (
-            <button
-              type="button"
-              className="btn btn-sm btn-danger"
-              onClick={() => {
-                setConfirmDeleteOpen(true);
-                setDeleteKeyInput("");
-              }}
-            >
-              {t(lang, "deleteProject")}
-            </button>
-          ) : (
-            <form onSubmit={handleDeleteProject} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <label className="muted" style={{ fontSize: 12.5 }}>
-                {t(lang, "deleteProjectConfirmLabel")} <strong>{project.key}</strong>
-              </label>
-              <div style={{ display: "flex", gap: 8 }}>
-                <input
-                  className="input"
-                  value={deleteKeyInput}
-                  onChange={(e) => setDeleteKeyInput(e.target.value.toUpperCase())}
-                  placeholder={project.key}
-                  autoFocus
-                />
+        <div className="modal-settings-body">
+          <nav className="modal-settings-nav">
+            {navItems.map((it) => (
+              <React.Fragment key={it.key}>
+                {it.danger && <div className="modal-settings-sep" />}
                 <button
                   type="button"
-                  className="btn btn-sm"
+                  className={`modal-settings-item ${section === it.key ? "active" : ""} ${it.danger ? "danger" : ""}`}
                   onClick={() => {
-                    setConfirmDeleteOpen(false);
-                    setDeleteKeyInput("");
+                    setSection(it.key);
+                    setError("");
                   }}
                 >
-                  {t(lang, "cancel")}
+                  {it.label}
                 </button>
-                <button
-                  type="submit"
-                  className="btn btn-sm btn-danger"
-                  disabled={deleting || deleteKeyInput.trim().toUpperCase() !== project.key}
-                >
-                  {t(lang, "deleteProject")}
-                </button>
+              </React.Fragment>
+            ))}
+          </nav>
+
+          <div className="modal-settings-pane">
+            {error && <div className="error-banner">{error}</div>}
+
+            {section === "general" && (
+              <form onSubmit={saveProject}>
+                <h3 className="settings-pane-title">{t(lang, "settingsTabGeneral")}</h3>
+                <div className="field">
+                  <label>{t(lang, "projectName")}</label>
+                  <input className="input" value={name} onChange={(e) => setName(e.target.value)} required />
+                </div>
+                <div className="field">
+                  <label>{t(lang, "description")}</label>
+                  <textarea className="textarea" rows={4} value={description} onChange={(e) => setDescription(e.target.value)} />
+                </div>
+                <div className="field">
+                  <label>{t(lang, "projectStatus")}</label>
+                  <select className="select" value={status} onChange={(e) => setStatus(e.target.value as "active" | "archived")}>
+                    <option value="active">{t(lang, "active")}</option>
+                    <option value="archived">{t(lang, "archived")}</option>
+                  </select>
+                </div>
+                <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 14 }}>
+                  <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>
+                    {t(lang, "save")}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {section === "members" && (
+              <div>
+                <h3 className="settings-pane-title">{t(lang, "members")} ({members.length})</h3>
+                {candidates.length > 0 && (
+                  <form onSubmit={addMember} style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+                    <select className="select" value={addUserId} onChange={(e) => setAddUserId(e.target.value)}>
+                      <option value="">{t(lang, "addMember")}...</option>
+                      {candidates.map((u) => (
+                        <option key={u.id} value={u.id}>{u.display_name || u.username} (@{u.username})</option>
+                      ))}
+                    </select>
+                    <select className="select select-inline" value={addRole} onChange={(e) => setAddRole(e.target.value as ProjectRole)}>
+                      <option value="member">{tDynamic(lang, "role", "member")}</option>
+                      <option value="owner">{tDynamic(lang, "role", "owner")}</option>
+                      <option value="viewer">{tDynamic(lang, "role", "viewer")}</option>
+                    </select>
+                    <button type="submit" className="btn btn-primary btn-sm" disabled={!addUserId}>+</button>
+                  </form>
+                )}
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  {members.map((m) => (
+                    <div
+                      key={m.user_id}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8,
+                        padding: "7px 10px",
+                        borderRadius: 8,
+                        border: "1px solid var(--border)",
+                      }}
+                    >
+                      <div>
+                        <strong>{m.display_name || m.username}</strong>{" "}
+                        <span className="muted">@{m.username}</span>
+                      </div>
+                      <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                        <select
+                          className="select select-inline"
+                          value={m.role}
+                          onChange={(e) => updateRole(m.user_id, e.target.value as ProjectRole)}
+                        >
+                          <option value="owner">{tDynamic(lang, "role", "owner")}</option>
+                          <option value="member">{tDynamic(lang, "role", "member")}</option>
+                          <option value="viewer">{tDynamic(lang, "role", "viewer")}</option>
+                        </select>
+                        <button className="btn btn-xs btn-danger" onClick={() => removeMember(m.user_id)}>
+                          {t(lang, "remove")}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
-            </form>
-          )}
+            )}
+
+            {section === "taxonomy" && (
+              <div className="settings-embed">
+                <TaxonomyManager
+                  lang={lang}
+                  projectId={project.id}
+                  modules={modules}
+                  labels={labels}
+                  onChanged={onUpdated}
+                  onError={setError}
+                />
+              </div>
+            )}
+
+            {section === "testing" && (
+              <div>
+                <h3 className="settings-pane-title">{t(lang, "settingsTabTests")}</h3>
+                <div
+                  style={{
+                    padding: "14px 16px",
+                    borderRadius: 10,
+                    border: "1px solid var(--border)",
+                    background: "var(--surface-low)",
+                  }}
+                >
+                  <label style={{ display: "flex", alignItems: "center", gap: 10, cursor: togglingTests ? "wait" : "pointer", fontWeight: 600 }}>
+                    <input
+                      type="checkbox"
+                      className="row-check"
+                      checked={testsEnabled}
+                      disabled={togglingTests}
+                      onChange={(e) => void toggleTestsEnabled(e.target.checked)}
+                    />
+                    <span>{t(lang, "enableTestsSetting")}</span>
+                  </label>
+                  <p className="muted" style={{ margin: "8px 0 0 25px", lineHeight: 1.55 }}>
+                    {t(lang, "testsSettingDesc")}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {section === "webhooks" && (
+              <div className="settings-embed">
+                <WebhookManager
+                  lang={lang}
+                  scope="project"
+                  projectId={project.id}
+                  onToast={onToast}
+                  onError={setError}
+                />
+              </div>
+            )}
+
+            {section === "danger" && (
+              <div>
+                <h3 className="settings-pane-title" style={{ color: "var(--danger)" }}>
+                  {t(lang, "dangerZone")}
+                </h3>
+                <p className="muted" style={{ margin: "0 0 12px" }}>{t(lang, "deleteProjectHint")}</p>
+                {!confirmDeleteOpen ? (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger"
+                    onClick={() => {
+                      setConfirmDeleteOpen(true);
+                      setDeleteKeyInput("");
+                    }}
+                  >
+                    {t(lang, "deleteProject")}
+                  </button>
+                ) : (
+                  <form onSubmit={handleDeleteProject} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                    <label className="muted" style={{ fontSize: 12.5 }}>
+                      {t(lang, "deleteProjectConfirmLabel")} <strong>{project.key}</strong>
+                    </label>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <input
+                        className="input"
+                        value={deleteKeyInput}
+                        onChange={(e) => setDeleteKeyInput(e.target.value.toUpperCase())}
+                        placeholder={project.key}
+                        autoFocus
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => {
+                          setConfirmDeleteOpen(false);
+                          setDeleteKeyInput("");
+                        }}
+                      >
+                        {t(lang, "cancel")}
+                      </button>
+                      <button
+                        type="submit"
+                        className="btn btn-sm btn-danger"
+                        disabled={deleting || deleteKeyInput.trim().toUpperCase() !== project.key}
+                      >
+                        {t(lang, "deleteProject")}
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>
