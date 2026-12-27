@@ -20,6 +20,26 @@ function isSafeUrl(url: string): boolean {
   }
 }
 
+function renderTextWithMentions(text: string, keyPrefix: string): React.ReactNode[] {
+  const out: React.ReactNode[] = [];
+  const re = /(^|[^a-zA-Z0-9._-])(@[a-zA-Z0-9][a-zA-Z0-9._-]{1,31})(?=$|[^a-zA-Z0-9._-])/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  let idx = 0;
+  while ((m = re.exec(text)) !== null) {
+    const start = m.index + m[1].length;
+    if (start > last) out.push(text.slice(last, start));
+    out.push(
+      <span key={`${keyPrefix}-m-${idx++}`} className="md-mention">
+        {m[2]}
+      </span>,
+    );
+    last = start + m[2].length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
 function renderInline(line: string, onImageClick?: (src: string, alt: string) => void): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
   const tokenRe = /(!\[([^\]]*)\]\(([^)]+)\)|\[([^\]]+)\]\(([^)]+)\)|`([^`]+)`|\*\*([^*]+)\*\*|\*([^*]+)\*)/g;
@@ -28,7 +48,7 @@ function renderInline(line: string, onImageClick?: (src: string, alt: string) =>
   let key = 0;
 
   while ((m = tokenRe.exec(line)) !== null) {
-    if (m.index > last) nodes.push(line.slice(last, m.index));
+    if (m.index > last) nodes.push(...renderTextWithMentions(line.slice(last, m.index), `t-${key++}`));
     if (m[2] !== undefined && m[3] !== undefined) {
       const alt = m[2];
       const src = m[3].trim();
@@ -67,7 +87,7 @@ function renderInline(line: string, onImageClick?: (src: string, alt: string) =>
     }
     last = m.index + m[0].length;
   }
-  if (last < line.length) nodes.push(line.slice(last));
+  if (last < line.length) nodes.push(...renderTextWithMentions(line.slice(last), `t-${key++}`));
   return nodes;
 }
 

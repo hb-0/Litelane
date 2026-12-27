@@ -1,5 +1,11 @@
 import { SELF } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import {
+  buildWebhookRequest,
+  detectWebhookProvider,
+  extractMentionUsernames,
+  validateWebhookUrl,
+} from "../src/routes/notifications";
 
 async function api(
   path: string,
@@ -642,5 +648,311 @@ describe("Litelane full workflow (R2 mode)", () => {
     // System admin can delete the initial project too
     expect((await api(`/api/projects/${projectId}`, { method: "DELETE", token: adminToken })).status).toBe(200);
     expect((await api(`/api/projects/${projectId}`, { token: adminToken })).status).toBe(404);
+  });
+});
+
+describe("Phase 1: notifications, @mentions & webhooks", () => {
+  it("validates @mention parsing, SSRF URL guard, provider detection & payload signing", async () => {
+    // @mention extraction ignores emails, code blocks, and inline code
+    expect(
+      extractMentionUsernames(
+        "Hello @Alice and @bob_dev! Email foo@bar.com ignored. `@carol` and ```\n@dave\n``` ignored. (@BOB_DEV)",
+      ),
+    ).toEqual(["alice", "bob_dev"]);
+
+    // Provider auto-detection
+    expect(detectWebhookProvider("https://open.feishu.cn/open-apis/bot/v2/hook/abc")).toBe("feishu");
+    expect(detectWebhookProvider("https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=xyz")).toBe("wecom");
+    expect(detectWebhookProvider("https://oapi.dingtalk.com/robot/send?access_token=xyz")).toBe("dingtalk");
+    expect(detectWebhookProvider("https://hooks.slack.com/services/T0/B0/XX")).toBe("slack");
+    expect(detectWebhookProvider("https://example.com/hook")).toBe("generic");
+
+    // SSRF & protocol checks
+    expect(validateWebhookUrl("https://hooks.slack.com/services/T1/B1/SECRET")).toContain("https://hooks.slack.com/");
+    for (const bad of [
+      "http://example.com/hook",
+      "https://localhost/hook",
+      "https://127.0.0.1/hook",
+      "https://10.0.0.1/hook",
+      "https://192.168.1.5/hook",
+      "https://169.254.169.254/latest/meta-data/",
+      "https://[::1]/hook",
+      "https://example.com:8443/hook",
+      "https://user:pass@example.com/hook",
+    ]) {
+      expect(() => validateWebhookUrl(bad)).toThrow();
+    }
+
+    // Payload formatting & HMAC signatures
+    const sampleCtx = {
+      event: "assigned" as const,
+      projectId: "p_1",
+      projectKey: "APP",
+      projectName: "Demo",
+      itemCode: "APP-1",
+      itemKind: "bug" as const,
+      itemTitle: "Crash on login",
+      actorName: "Alice",
+      assigneeName: "Bob",
+      snippet: "Please check",
+      itemUrl: "https://litelane.test/?project=p_1&item=wi_1",
+    };
+
+    const feishu = await buildWebhookRequest(
+      { url: "https://open.feishu.cn/open-apis/bot/v2/hook/123", provider: "feishu", secret: "sec1" },
+      sampleCtx,
+    );
+    const feishuBody = JSON.parse(feishu.body);
+    expect(feishuBody.msg_type).toBe("post");
+    expect(typeof feishuBody.sign).toBe("string");
+    expect(typeof feishuBody.timestamp).toBe("string");
+
+    const dingtalk = await buildWebhookRequest(
+      { url: "https://oapi.dingtalk.com/robot/send?access_token=tok", provider: "dingtalk", secret: "sec2" },
+      sampleCtx,
+    );
+    expect(dingtalk.targetUrl).toContain("timestamp=");
+    expect(dingtalk.targetUrl).toContain("sign=");
+    expect(JSON.parse(dingtalk.body).msgtype).toBe("markdown");
+
+    const generic = await buildWebhookRequest(
+      { url: "https://example.com/hook", provider: "generic", secret: "sec3" },
+      sampleCtx,
+    );
+    expect(generic.headers["X-Litelane-Signature"]).toMatch(/^sha256=[0-9a-f]{64}$/);
+  });
+
+  it("delivers deduplicated notifications, blocks cross-project @mentions, and triggers webhooks", async () => {
+    // Reuse admin alice (created in prior test sharing D1), or register if run standalone
+    let adminLogin = await api("/api/auth/login", {
+      method: "POST",
+      body: { username: "alice", password: "password123" },
+    });
+    if (adminLogin.status !== 200) {
+      adminLogin = await api("/api/auth/register", {
+        method: "POST",
+        body: { username: "alice", password: "password123", display_name: "Alice" },
+      });
+    }
+    expect([200, 201]).toContain(adminLogin.status);
+    const adminToken = adminLogin.json.token as string;
+
+    const createAndLogin = async (username: string, display_name: string) => {
+      const u = await api("/api/users", {
+        method: "POST",
+        token: adminToken,
+        body: { username, password: "password123", display_name },
+      });
+      expect(u.status).toBe(201);
+      const l = await api("/api/auth/login", {
+        method: "POST",
+        body: { username, password: "password123" },
+      });
+      expect(l.status).toBe(200);
+      return { id: u.json.user.id as string, token: l.json.token as string };
+    };
+
+    const bob = await createAndLogin("ntf_bob", "Bob Dev");
+    const carol = await createAndLogin("ntf_carol", "Carol QA");
+    const outsider = await createAndLogin("ntf_outsider", "Outsider");
+
+    const proj = await api("/api/projects", {
+      method: "POST",
+      token: adminToken,
+      body: { key: "NTF", name: "Notify Demo" },
+    });
+    expect(proj.status).toBe(201);
+    const projectId = proj.json.project.id as string;
+
+    for (const uid of [bob.id, carol.id]) {
+      expect(
+        (await api(`/api/projects/${projectId}/members`, {
+          method: "POST",
+          token: adminToken,
+          body: { user_id: uid, role: "member" },
+        })).status,
+      ).toBe(200);
+    }
+
+    // 1. Configure webhook (member forbidden, owner allowed, SSRF rejected, secret masked)
+    expect(
+      (await api(`/api/projects/${projectId}/webhooks`, {
+        method: "POST",
+        token: bob.token,
+        body: { name: "Forbidden", url: "https://example.com/hook" },
+      })).status,
+    ).toBe(403);
+
+    expect(
+      (await api(`/api/projects/${projectId}/webhooks`, {
+        method: "POST",
+        token: adminToken,
+        body: { name: "Bad", url: "https://127.0.0.1/hook" },
+      })).status,
+    ).toBe(400);
+
+    const whCreate = await api(`/api/projects/${projectId}/webhooks`, {
+      method: "POST",
+      token: adminToken,
+      body: {
+        name: "WeCom Group",
+        url: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=abcdef1234567890",
+        secret: "top-secret-value",
+        events: ["assigned", "bug_verify", "bug_reopen", "mention"],
+      },
+    });
+    expect(whCreate.status).toBe(201);
+    expect(whCreate.json.webhook.provider).toBe("wecom");
+    expect(whCreate.json.webhook.has_secret).toBe(true);
+    expect(whCreate.json.webhook.secret).toBeUndefined();
+    expect(whCreate.json.webhook.url_masked).not.toContain("abcdef1234567890");
+    const webhookId = whCreate.json.webhook.id as string;
+
+    // Intercept outbound webhook delivery via globalThis.fetch spy (same isolate as SELF)
+    const delivered: Array<{ url: string; body: any }> = [];
+    const origFetch = globalThis.fetch;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const target = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (target.startsWith("https://qyapi.weixin.qq.com/")) {
+        delivered.push({ url: target, body: init?.body ? JSON.parse(String(init.body)) : null });
+        return new Response(JSON.stringify({ errcode: 0, errmsg: "ok" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return origFetch(input as any, init);
+    });
+
+    try {
+      // Test webhook delivery endpoint
+      const testRes = await api(`/api/webhooks/${webhookId}/test`, { method: "POST", token: adminToken });
+      expect(testRes.status).toBe(200);
+      expect(testRes.json.ok).toBe(true);
+      expect(testRes.json.status).toBe(200);
+      expect(testRes.json.webhook.last_status).toBe(200);
+      expect(testRes.json.webhook.last_error).toBeNull();
+      expect(delivered.length).toBe(1);
+      expect(delivered[0].body.msgtype).toBe("markdown");
+
+      // 2. Carol reports a bug assigned to Bob and mentions @outsider (must NOT notify outsider)
+      const bugRes = await api(`/api/projects/${projectId}/items`, {
+        method: "POST",
+        token: carol.token,
+        body: {
+          kind: "bug",
+          title: "Payment button frozen",
+          description: "Repro steps... cc @ntf_outsider and @ntf_carol",
+          assignee_id: bob.id,
+        },
+      });
+      expect(bugRes.status).toBe(201);
+      const bugId = bugRes.json.item.id as string;
+
+      // Bob receives 1 assigned notification; Carol (actor) & outsider receive 0
+      const bobN1 = await api("/api/notifications", { token: bob.token });
+      expect(bobN1.status).toBe(200);
+      expect(bobN1.json.unread_count).toBe(1);
+      expect(bobN1.json.notifications[0].kind).toBe("assigned");
+
+      const outsiderN = await api("/api/notifications", { token: outsider.token });
+      expect(outsiderN.json.unread_count).toBe(0);
+      const carolN0 = await api("/api/notifications", { token: carol.token });
+      expect(carolN0.json.unread_count).toBe(0);
+
+      // Dashboard also reports unread_notifications count
+      const bobDash = await api("/api/dashboard", { token: bob.token });
+      expect(bobDash.json.counts.unread_notifications).toBe(1);
+
+      // 3. Alice comments mentioning @ntf_bob (who is ALSO the assignee) -> deduplicated to 1 'mention' for Bob, plus 1 'comment' for Carol (reporter)
+      const cmRes = await api(`/api/items/${bugId}/comments`, {
+        method: "POST",
+        token: adminToken,
+        body: { body: "Hi @ntf_bob please take a look asap" },
+      });
+      expect(cmRes.status).toBe(201);
+
+      const bobN2 = await api("/api/notifications", { token: bob.token });
+      expect(bobN2.json.unread_count).toBe(2); // 1 assigned + 1 mention (NOT 3!)
+      expect(bobN2.json.notifications[0].kind).toBe("mention");
+
+      const carolN1 = await api("/api/notifications", { token: carol.token });
+      expect(carolN1.json.unread_count).toBe(1);
+      expect(carolN1.json.notifications[0].kind).toBe("comment");
+
+      // 4. Bob resolves bug -> auto-routes back to Carol with 'bug_verify'
+      expect(
+        (await api(`/api/items/${bugId}`, {
+          method: "PATCH",
+          token: bob.token,
+          body: { status: "resolved", resolution: "fixed" },
+        })).status,
+      ).toBe(200);
+
+      const carolN2 = await api("/api/notifications", { token: carol.token });
+      expect(carolN2.json.unread_count).toBe(2);
+      expect(carolN2.json.notifications[0].kind).toBe("bug_verify");
+
+      // 5. Carol reopens bug back to Bob -> Bob receives 'bug_reopen'
+      expect(
+        (await api(`/api/items/${bugId}`, {
+          method: "PATCH",
+          token: carol.token,
+          body: { status: "active", assignee_id: bob.id },
+        })).status,
+      ).toBe(200);
+
+      const bobN3 = await api("/api/notifications", { token: bob.token });
+      expect(bobN3.json.unread_count).toBe(3);
+      expect(bobN3.json.notifications[0].kind).toBe("bug_reopen");
+
+      // 5.5 Editing description only notifies NEWLY added @mentions (not existing ones)
+      expect(
+        (await api(`/api/items/${bugId}`, {
+          method: "PATCH",
+          token: carol.token,
+          body: { description: "Repro steps... cc @ntf_outsider and @ntf_carol and @ntf_bob" },
+        })).status,
+      ).toBe(200);
+      const bobN4 = await api("/api/notifications", { token: bob.token });
+      expect(bobN4.json.unread_count).toBe(4);
+      expect(bobN4.json.notifications[0].kind).toBe("mention");
+
+      // Re-editing description without adding new @ntf_bob must NOT re-notify Bob
+      expect(
+        (await api(`/api/items/${bugId}`, {
+          method: "PATCH",
+          token: carol.token,
+          body: { description: "Updated repro steps... cc @ntf_bob" },
+        })).status,
+      ).toBe(200);
+      const bobN5 = await api("/api/notifications", { token: bob.token });
+      expect(bobN5.json.unread_count).toBe(4);
+
+      // All 6 webhook events (test + assigned + mention comment + bug_verify + bug_reopen + new desc mention) delivered
+      expect(delivered.length).toBe(6);
+
+      // 6. Mark single notification read & mark all read
+      const firstId = bobN5.json.notifications[0].id as number;
+      const readOne = await api("/api/notifications/read", {
+        method: "POST",
+        token: bob.token,
+        body: { id: firstId },
+      });
+      expect(readOne.status).toBe(200);
+      expect(readOne.json.unread_count).toBe(3);
+
+      const readAll = await api("/api/notifications/read", {
+        method: "POST",
+        token: bob.token,
+        body: { all: true },
+      });
+      expect(readAll.status).toBe(200);
+      expect(readAll.json.unread_count).toBe(0);
+
+      const unreadOnly = await api("/api/notifications?unread_only=1", { token: bob.token });
+      expect(unreadOnly.json.notifications).toHaveLength(0);
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });

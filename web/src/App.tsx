@@ -6,6 +6,7 @@ import { CreateItemModal } from "./components/CreateItemModal";
 import { GanttView } from "./components/GanttView";
 import { ItemDrawer } from "./components/ItemDrawer";
 import { KanbanView } from "./components/KanbanView";
+import { NotificationBell } from "./components/NotificationBell";
 import { ProjectSettingsModal } from "./components/ProjectSettingsModal";
 import { SprintsView } from "./components/SprintsView";
 import { getInitialLang, persistLang, t, tDynamic } from "./i18n";
@@ -14,6 +15,7 @@ import {
   type DashboardData,
   type ItemKind,
   type Lang,
+  type NotificationItem,
   type ParentRef,
   type Priority,
   type ProjectMember,
@@ -74,6 +76,7 @@ export const App: React.FC = () => {
   const [page, setPage] = useState<NavPage>({ type: "dashboard" });
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
+  const [unreadNotifs, setUnreadNotifs] = useState(0);
   const [assignedKindTab, setAssignedKindTab] = useState<"all" | ItemKind>("all");
   const [reportedKindTab, setReportedKindTab] = useState<"all" | ItemKind>("all");
 
@@ -160,7 +163,17 @@ export const App: React.FC = () => {
   const loadDashboard = useCallback(async () => {
     const [d] = await Promise.all([apiFetch<DashboardData>("/api/dashboard"), loadProjects()]);
     setDashboard(d);
+    if (typeof d.counts.unread_notifications === "number") {
+      setUnreadNotifs(d.counts.unread_notifications);
+    }
   }, [loadProjects]);
+
+  const refreshUnreadCount = useCallback(async () => {
+    try {
+      const res = await apiFetch<{ unread_count: number }>("/api/notifications?unread_only=1&limit=1");
+      setUnreadNotifs(res.unread_count);
+    } catch {}
+  }, []);
 
   const loadProjectContext = useCallback(async (projectId: string) => {
     const [pRes, sRes] = await Promise.all([
@@ -213,6 +226,42 @@ export const App: React.FC = () => {
     if (!me || page.type !== "project") return;
     void loadProjectItems(page.projectId, tab).catch((e) => setGlobalError(e.message));
   }, [me, page, tab, loadProjectItems]);
+
+  // Deep link support (?project=...&item=...) from webhook cards
+  useEffect(() => {
+    if (!me) return;
+    const params = new URLSearchParams(window.location.search);
+    const pId = params.get("project");
+    const iId = params.get("item");
+    if (!pId || !iId) return;
+    window.history.replaceState({}, "", window.location.pathname);
+    void (async () => {
+      try {
+        await loadProjectContext(pId);
+        setPage({ type: "project", projectId: pId });
+        setActiveItemId(iId);
+      } catch (e: any) {
+        setGlobalError(e?.message ?? "Load failed");
+      }
+    })();
+  }, [me, loadProjectContext]);
+
+  // ponytail: lightweight focus + 60s visible-tab polling for unread notification count (sufficient for <=50-user teams without WebSockets)
+  useEffect(() => {
+    if (!me) return;
+    void refreshUnreadCount();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refreshUnreadCount();
+    };
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refreshUnreadCount();
+    }, 60_000);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [me, refreshUnreadCount]);
 
   async function refreshCurrent() {
     if (!me) return;
@@ -311,6 +360,19 @@ export const App: React.FC = () => {
       await loadProjectContext(it.project_id);
     }
     setActiveItemId(it.id);
+  }
+
+  async function openNotificationTarget(n: NotificationItem) {
+    setGlobalError("");
+    try {
+      if (page.type !== "project" || page.projectId !== n.project_id) {
+        await loadProjectContext(n.project_id);
+        setPage({ type: "project", projectId: n.project_id });
+      }
+      setActiveItemId(n.item_id);
+    } catch (err: any) {
+      setGlobalError(err?.message ?? "Load failed");
+    }
   }
 
   if (booting) {
@@ -490,11 +552,19 @@ export const App: React.FC = () => {
               <div className="topbar-title">
                 <h1>{t(lang, "dashboard")}</h1>
               </div>
-              {canCreateProject && (
-                <button className="btn btn-primary btn-sm" onClick={() => setShowNewProject(true)}>
-                  + {t(lang, "newProject")}
-                </button>
-              )}
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <NotificationBell
+                  lang={lang}
+                  unreadCount={unreadNotifs}
+                  onUnreadCountChange={setUnreadNotifs}
+                  onOpenNotification={(n) => void openNotificationTarget(n)}
+                />
+                {canCreateProject && (
+                  <button className="btn btn-primary btn-sm" onClick={() => setShowNewProject(true)}>
+                    + {t(lang, "newProject")}
+                  </button>
+                )}
+              </div>
             </div>
             <div className="content">
               {globalError && <div className="error-banner">{globalError}</div>}
@@ -804,6 +874,12 @@ export const App: React.FC = () => {
           <>
             <div className="topbar">
               <div className="topbar-title"><h1>{t(lang, "memberAdmin")}</h1></div>
+              <NotificationBell
+                lang={lang}
+                unreadCount={unreadNotifs}
+                onUnreadCountChange={setUnreadNotifs}
+                onOpenNotification={(n) => void openNotificationTarget(n)}
+              />
             </div>
             <div className="content">
               <AdminUsersView lang={lang} me={me} onToast={showToast} />
@@ -815,6 +891,12 @@ export const App: React.FC = () => {
           <>
             <div className="topbar">
               <div className="topbar-title"><h1>{t(lang, "storageAdmin")}</h1></div>
+              <NotificationBell
+                lang={lang}
+                unreadCount={unreadNotifs}
+                onUnreadCountChange={setUnreadNotifs}
+                onOpenNotification={(n) => void openNotificationTarget(n)}
+              />
             </div>
             <div className="content">
               <AdminStorageView lang={lang} />
@@ -832,7 +914,13 @@ export const App: React.FC = () => {
                   <span className="badge badge-muted">{t(lang, "archived")}</span>
                 )}
               </div>
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                <NotificationBell
+                  lang={lang}
+                  unreadCount={unreadNotifs}
+                  onUnreadCountChange={setUnreadNotifs}
+                  onOpenNotification={(n) => void openNotificationTarget(n)}
+                />
                 {canOwnerProject && (
                   <button className="btn btn-sm" onClick={() => setShowProjectSettings(true)}>
                     {t(lang, "projectSettings")}
@@ -1218,6 +1306,7 @@ export const App: React.FC = () => {
           members={members}
           onClose={() => setShowProjectSettings(false)}
           onUpdated={() => void refreshCurrent()}
+          onToast={showToast}
           onDeleted={() => {
             setShowProjectSettings(false);
             setActiveItemId(null);

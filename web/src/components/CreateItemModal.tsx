@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { apiFetch, uploadAttachmentFile } from "../api";
 import { t, tDynamic } from "../i18n";
 import type { ItemKind, Lang, ParentRef, Priority, ProjectMember, Severity, Sprint, WorkItem } from "../types";
+import { MentionTextarea } from "./MentionTextarea";
 import { ParentPicker } from "./ParentPicker";
 import { SprintPicker } from "./SprintPicker";
 
@@ -151,10 +152,10 @@ export const CreateItemModal: React.FC<Props> = ({
 
           <div className="field">
             <label>{t(lang, "description")}</label>
-            <textarea
-              className="textarea"
+            <MentionTextarea
               value={description}
-              onChange={(e) => setDescription(e.target.value)}
+              onChange={setDescription}
+              members={members}
               onPaste={handlePaste}
               placeholder={t(lang, "markdownHint")}
             />

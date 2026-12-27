@@ -16,6 +16,7 @@ import {
   type User,
   type WorkItemDetail,
 } from "../types";
+import { MentionTextarea } from "./MentionTextarea";
 import { ParentPicker } from "./ParentPicker";
 import { SprintPicker } from "./SprintPicker";
 
@@ -474,11 +475,11 @@ export const ItemDrawer: React.FC<Props> = ({
                     />
                   </div>
                   <div className="field">
-                    <textarea
-                      className="textarea"
+                    <MentionTextarea
                       rows={7}
                       value={draftDesc}
-                      onChange={(e) => setDraftDesc(e.target.value)}
+                      onChange={setDraftDesc}
+                      members={members}
                       onPaste={(e) => handlePasteTo("desc", e)}
                       placeholder={t(lang, "markdownHint")}
                     />
@@ -657,11 +658,11 @@ export const ItemDrawer: React.FC<Props> = ({
                 ))}
                 {canEdit && (
                   <form onSubmit={submitComment}>
-                    <textarea
-                      className="textarea"
+                    <MentionTextarea
                       style={{ minHeight: 74 }}
                       value={commentBody}
-                      onChange={(e) => setCommentBody(e.target.value)}
+                      onChange={setCommentBody}
+                      members={members}
                       onPaste={(e) => handlePasteTo("comment", e)}
                       placeholder={t(lang, "writeComment")}
                     />
@@ -946,11 +947,11 @@ export const ItemDrawer: React.FC<Props> = ({
               </div>
             </div>
             <div className="field">
-              <textarea
-                className="textarea"
+              <MentionTextarea
                 style={{ minHeight: 84 }}
                 value={actionNote}
-                onChange={(e) => setActionNote(e.target.value)}
+                onChange={setActionNote}
+                members={members}
                 placeholder={t(lang, bugAction === "resolve" ? "resolveNotePlaceholder" : "reopenReasonPlaceholder")}
                 autoFocus
               />

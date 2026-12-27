@@ -21,6 +21,13 @@ import {
 } from "../domain";
 import type { Env } from "../env";
 import { fail, json, newId, now, readJson } from "../http";
+import {
+  emitItemNotifications,
+  extractMentionUsernames,
+  resolveMentionedUserIds,
+  type NotificationCandidate,
+  type NotificationKind,
+} from "./notifications";
 import { requireProjectAccess } from "./projects";
 
 interface WorkItemRow {
@@ -231,7 +238,7 @@ export async function getDashboard(env: Env, who: Who): Promise<Response> {
     ? "1 = 1"
     : "a.project_id IN (SELECT project_id FROM project_members WHERE user_id = ?)";
 
-  const [assignedRes, pendingVerifyRes, reportedRes, countsRow, activitiesRes] = await Promise.all([
+  const [assignedRes, pendingVerifyRes, reportedRes, countsRow, activitiesRes, unreadNotifRow] = await Promise.all([
     env.DB.prepare(
       `${ITEM_SELECT}
         WHERE w.assignee_id = ? AND w.status NOT IN ('done', 'closed') AND ${projectFilter}
@@ -287,6 +294,9 @@ export async function getDashboard(env: Env, who: Who): Promise<Response> {
     )
       .bind(...(isAdmin ? [] : [who.user]))
       .all(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read_at IS NULL")
+      .bind(who.user)
+      .first<{ n: number }>(),
   ]);
 
   const openStories = Number((countsRow as any)?.open_stories ?? 0);
@@ -301,6 +311,7 @@ export async function getDashboard(env: Env, who: Who): Promise<Response> {
       open_bugs: openBugs,
       pending_verify_bugs: pendingVerifyBugs,
       total_open: openStories + openTasks + openBugs + pendingVerifyBugs,
+      unread_notifications: Number(unreadNotifRow?.n ?? 0),
     },
     assigned_to_me: assignedRes.results.map((r) => hydrateWorkItem(r as Record<string, unknown>)),
     pending_verify_bugs: pendingVerifyRes.results.map((r) => hydrateWorkItem(r as Record<string, unknown>)),
@@ -552,7 +563,13 @@ export async function getBugStats(req: Request, env: Env, who: Who, projectId: s
   });
 }
 
-export async function createWorkItem(req: Request, env: Env, who: Who, projectId: string): Promise<Response> {
+export async function createWorkItem(
+  req: Request,
+  env: Env,
+  who: Who,
+  projectId: string,
+  ctx?: ExecutionContext,
+): Promise<Response> {
   await requireProjectAccess(env, projectId, who, "member");
   const body = await readJson<{
     kind?: string;
@@ -698,6 +715,43 @@ export async function createWorkItem(req: Request, env: Env, who: Who, projectId
 
   await env.DB.batch(stmts);
   const item = hydrateWorkItem(await env.DB.prepare(`${ITEM_SELECT} WHERE w.id = ?`).bind(id).first<Record<string, unknown>>());
+
+  if (item) {
+    const candidates: NotificationCandidate[] = [];
+    const webhookEvents: NotificationKind[] = [];
+    if (assigneeId) {
+      candidates.push({ userId: assigneeId, kind: "assigned" });
+      webhookEvents.push("assigned");
+    }
+    const mentionedNames = extractMentionUsernames(description);
+    if (mentionedNames.length > 0) {
+      const mentionedIds = await resolveMentionedUserIds(env, projectId, mentionedNames);
+      for (const uid of mentionedIds) {
+        candidates.push({ userId: uid, kind: "mention", snippet: description.slice(0, 120) });
+      }
+      if (mentionedIds.some((uid) => uid !== who.user)) {
+        webhookEvents.push("mention");
+      }
+    }
+    if (candidates.length > 0 || webhookEvents.length > 0) {
+      await emitItemNotifications(env, ctx, {
+        projectId,
+        projectKey: String(item.project_key),
+        projectName: String(item.project_name),
+        itemId: id,
+        itemSeq: seqRow.item_seq,
+        itemKind: kind,
+        itemTitle: title,
+        origin: new URL(req.url).origin,
+        actor: { id: who.user, username: who.username, display_name: who.display_name },
+        candidates,
+        webhookEvents,
+        webhookSnippet: description.slice(0, 120),
+        assigneeName: (item.assignee_name as string | null) || (item.assignee_username as string | null),
+      });
+    }
+  }
+
   return json({ item }, 201);
 }
 
@@ -754,7 +808,13 @@ export async function getWorkItem(env: Env, who: Who, itemId: string): Promise<R
   });
 }
 
-export async function updateWorkItem(req: Request, env: Env, who: Who, itemId: string): Promise<Response> {
+export async function updateWorkItem(
+  req: Request,
+  env: Env,
+  who: Who,
+  itemId: string,
+  ctx?: ExecutionContext,
+): Promise<Response> {
   const existing = await env.DB.prepare("SELECT * FROM work_items WHERE id = ?").bind(itemId).first<WorkItemRow>();
   if (!existing) fail("not_found", "工作项不存在");
   const { role } = await requireProjectAccess(env, existing.project_id, who, "member");
@@ -1030,6 +1090,66 @@ export async function updateWorkItem(req: Request, env: Env, who: Who, itemId: s
 
   await env.DB.batch(stmts);
   const item = hydrateWorkItem(await env.DB.prepare(`${ITEM_SELECT} WHERE w.id = ?`).bind(itemId).first<Record<string, unknown>>());
+
+  if (item) {
+    const candidates: NotificationCandidate[] = [];
+    const webhookEvents: NotificationKind[] = [];
+
+    const isBugVerify = existing.kind === "bug" && existing.status !== "resolved" && status === "resolved";
+    const isBugReopen =
+      existing.kind === "bug" &&
+      (existing.status === "resolved" || existing.status === "closed") &&
+      (status === "active" || status === "in_progress") &&
+      !isWithdrawResolve;
+
+    if (isBugVerify) {
+      const verifier = assigneeId ?? existing.reporter_id;
+      if (verifier) candidates.push({ userId: verifier, kind: "bug_verify" });
+      webhookEvents.push("bug_verify");
+    } else if (isBugReopen) {
+      const fixer = assigneeId ?? (await getLastResolverId(env, itemId));
+      if (fixer) candidates.push({ userId: fixer, kind: "bug_reopen" });
+      webhookEvents.push("bug_reopen");
+    }
+
+    if (assigneeId && assigneeId !== existing.assignee_id) {
+      candidates.push({ userId: assigneeId, kind: "assigned" });
+      if (!webhookEvents.includes("assigned")) webhookEvents.push("assigned");
+    }
+
+    if (description !== existing.description) {
+      const prevMentions = new Set(extractMentionUsernames(existing.description));
+      const addedMentions = extractMentionUsernames(description).filter((u) => !prevMentions.has(u));
+      if (addedMentions.length > 0) {
+        const mentionedIds = await resolveMentionedUserIds(env, existing.project_id, addedMentions);
+        for (const uid of mentionedIds) {
+          candidates.push({ userId: uid, kind: "mention", snippet: description.slice(0, 120) });
+        }
+        if (mentionedIds.some((uid) => uid !== who.user)) {
+          webhookEvents.push("mention");
+        }
+      }
+    }
+
+    if (candidates.length > 0 || webhookEvents.length > 0) {
+      await emitItemNotifications(env, ctx, {
+        projectId: existing.project_id,
+        projectKey: String(item.project_key),
+        projectName: String(item.project_name),
+        itemId,
+        itemSeq: existing.seq,
+        itemKind: existing.kind,
+        itemTitle: title,
+        origin: new URL(req.url).origin,
+        actor: { id: who.user, username: who.username, display_name: who.display_name },
+        candidates,
+        webhookEvents,
+        webhookSnippet: description !== existing.description ? description.slice(0, 120) : "",
+        assigneeName: (item.assignee_name as string | null) || (item.assignee_username as string | null),
+      });
+    }
+  }
+
   return json({ item });
 }
 
@@ -1051,10 +1171,32 @@ export async function deleteWorkItem(env: Env, who: Who, itemId: string): Promis
   return json({ ok: true });
 }
 
-export async function createComment(req: Request, env: Env, who: Who, itemId: string): Promise<Response> {
-  const existing = await env.DB.prepare("SELECT id, project_id FROM work_items WHERE id = ?")
+export async function createComment(
+  req: Request,
+  env: Env,
+  who: Who,
+  itemId: string,
+  ctx?: ExecutionContext,
+): Promise<Response> {
+  const existing = await env.DB.prepare(
+    `SELECT w.id, w.project_id, w.seq, w.kind, w.title, w.assignee_id, w.reporter_id,
+            p.key AS project_key, p.name AS project_name
+       FROM work_items w
+       JOIN projects p ON p.id = w.project_id
+      WHERE w.id = ?`,
+  )
     .bind(itemId)
-    .first<{ id: string; project_id: string }>();
+    .first<{
+      id: string;
+      project_id: string;
+      seq: number;
+      kind: ItemKind;
+      title: string;
+      assignee_id: string | null;
+      reporter_id: string;
+      project_key: string;
+      project_name: string;
+    }>();
   if (!existing) fail("not_found", "工作项不存在");
   await requireProjectAccess(env, existing.project_id, who, "member");
 
@@ -1092,6 +1234,37 @@ export async function createComment(req: Request, env: Env, who: Who, itemId: st
   }
 
   await env.DB.batch(stmts);
+
+  const snippet = text.slice(0, 120);
+  const candidates: NotificationCandidate[] = [];
+  const mentionedNames = extractMentionUsernames(text);
+  const mentionedIds =
+    mentionedNames.length > 0 ? await resolveMentionedUserIds(env, existing.project_id, mentionedNames) : [];
+  for (const uid of mentionedIds) {
+    candidates.push({ userId: uid, kind: "mention", snippet });
+  }
+  if (existing.assignee_id) {
+    candidates.push({ userId: existing.assignee_id, kind: "comment", snippet });
+  }
+  if (existing.reporter_id) {
+    candidates.push({ userId: existing.reporter_id, kind: "comment", snippet });
+  }
+  const hasExternalMention = mentionedIds.some((uid) => uid !== who.user);
+  await emitItemNotifications(env, ctx, {
+    projectId: existing.project_id,
+    projectKey: existing.project_key,
+    projectName: existing.project_name,
+    itemId,
+    itemSeq: existing.seq,
+    itemKind: existing.kind,
+    itemTitle: existing.title,
+    origin: new URL(req.url).origin,
+    actor: { id: who.user, username: who.username, display_name: who.display_name },
+    candidates,
+    webhookEvents: hasExternalMention ? ["mention", "comment"] : ["comment"],
+    webhookSnippet: snippet,
+  });
+
   return json(
     {
       comment: {

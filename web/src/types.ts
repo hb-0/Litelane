@@ -7,6 +7,8 @@ export type SystemRole = "admin" | "project_admin" | "member";
 export type ProjectRole = "owner" | "member" | "viewer";
 export type SprintStatus = "planned" | "active" | "closed";
 export type KanbanColumn = "todo" | "in_progress" | "review" | "done";
+export type NotificationKind = "assigned" | "bug_verify" | "bug_reopen" | "mention" | "comment";
+export type WebhookProvider = "feishu" | "wecom" | "dingtalk" | "slack" | "generic";
 
 export interface SystemStatus {
   initialized: boolean;
@@ -177,6 +179,7 @@ export interface DashboardData {
     open_bugs: number;
     pending_verify_bugs: number;
     total_open: number;
+    unread_notifications?: number;
   };
   assigned_to_me: WorkItem[];
   pending_verify_bugs: WorkItem[];
@@ -190,6 +193,39 @@ export interface StorageInfo {
   file_count: number;
   max_storage_bytes: number;
   max_attachment_bytes: number;
+}
+
+export interface NotificationItem {
+  id: number;
+  project_id: string;
+  project_key: string;
+  project_name: string;
+  item_id: string;
+  item_seq: number;
+  item_kind: ItemKind;
+  item_title: string;
+  actor_id: string;
+  actor_username: string;
+  actor_name: string;
+  kind: NotificationKind;
+  snippet: string;
+  read_at: number | null;
+  created_at: number;
+}
+
+export interface ProjectWebhook {
+  id: string;
+  project_id: string;
+  name: string;
+  url_masked: string;
+  provider: WebhookProvider;
+  has_secret: boolean;
+  events: NotificationKind[];
+  enabled: boolean;
+  last_status: number | null;
+  last_error: string | null;
+  created_at: number;
+  updated_at: number;
 }
 
 export interface BugStatsAssignee {

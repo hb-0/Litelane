@@ -130,6 +130,17 @@ const ERROR_ZH_TO_EN: Record<string, string> = {
   "附件不存在": "Attachment not found",
   "无权删除该附件": "No permission to delete this attachment",
   "不支持的存储后端配置": "Storage backend is not configured",
+  "请指定要标为已读的通知": "Please specify a notification to mark as read",
+  "Webhook 不存在": "Webhook not found",
+  "Webhook 名称不能为空（最多 60 字）": "Webhook name is required (max 60 chars)",
+  "Webhook 地址格式无效": "Invalid webhook URL",
+  "Webhook 地址仅支持 HTTPS 协议": "Webhook URL must use HTTPS",
+  "Webhook 地址不支持自定义端口": "Webhook URL does not allow custom ports",
+  "Webhook 地址不允许指向本地或内网地址": "Webhook URL cannot target localhost or private networks",
+  "无效的 Webhook 平台类型": "Invalid webhook provider",
+  "无效的订阅事件列表": "Invalid subscribed events list",
+  "请至少选择一个订阅事件": "Please select at least one event",
+  "单个项目最多配置 10 个 Webhook": "A project can have at most 10 webhooks",
 };
 
 export function localizeErrorMessage(message: string, lang: Lang): string {

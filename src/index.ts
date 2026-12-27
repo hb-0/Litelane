@@ -38,6 +38,16 @@ import {
   updateWorkItem,
 } from "./routes/items";
 import {
+  cleanupOldNotifications,
+  createProjectWebhook,
+  deleteProjectWebhook,
+  listNotifications,
+  listProjectWebhooks,
+  markNotificationsRead,
+  testProjectWebhook,
+  updateProjectWebhook,
+} from "./routes/notifications";
+import {
   createProject,
   deleteProject,
   getProject,
@@ -73,7 +83,7 @@ function withCors(resp: Response, headers: Record<string, string>): Response {
   return next;
 }
 
-async function routeApi(req: Request, env: Env, url: URL): Promise<Response> {
+async function routeApi(req: Request, env: Env, url: URL, ctx?: ExecutionContext): Promise<Response> {
   const m = req.method;
   const p = url.pathname;
 
@@ -90,8 +100,10 @@ async function routeApi(req: Request, env: Env, url: URL): Promise<Response> {
   if (m === "GET" && p === "/api/auth/me") return getMe(env, who);
   if (m === "POST" && p === "/api/auth/password") return changePassword(req, env, who);
 
-  // Dashboard & storage
+  // Dashboard, notifications & storage
   if (m === "GET" && p === "/api/dashboard") return getDashboard(env, who);
+  if (m === "GET" && p === "/api/notifications") return listNotifications(req, env, who);
+  if (m === "POST" && p === "/api/notifications/read") return markNotificationsRead(req, env, who);
   if (m === "GET" && p === "/api/admin/storage") return getStorageInfo(env, who);
 
   // Users
@@ -114,6 +126,20 @@ async function routeApi(req: Request, env: Env, url: URL): Promise<Response> {
   match = p.match(/^\/api\/projects\/([^/]+)\/members\/([^/]+)$/);
   if (match && m === "DELETE") return removeProjectMember(env, who, match[1], match[2]);
 
+  // Webhooks
+  match = p.match(/^\/api\/projects\/([^/]+)\/webhooks$/);
+  if (match) {
+    if (m === "GET") return listProjectWebhooks(env, who, match[1]);
+    if (m === "POST") return createProjectWebhook(req, env, who, match[1]);
+  }
+  match = p.match(/^\/api\/webhooks\/([^/]+)\/test$/);
+  if (match && m === "POST") return testProjectWebhook(req, env, who, match[1]);
+  match = p.match(/^\/api\/webhooks\/([^/]+)$/);
+  if (match) {
+    if (m === "PATCH") return updateProjectWebhook(req, env, who, match[1]);
+    if (m === "DELETE") return deleteProjectWebhook(env, who, match[1]);
+  }
+
   // Sprints
   match = p.match(/^\/api\/projects\/([^/]+)\/sprints$/);
   if (match) {
@@ -132,18 +158,18 @@ async function routeApi(req: Request, env: Env, url: URL): Promise<Response> {
   match = p.match(/^\/api\/projects\/([^/]+)\/items$/);
   if (match) {
     if (m === "GET") return listProjectItems(req, env, who, match[1]);
-    if (m === "POST") return createWorkItem(req, env, who, match[1]);
+    if (m === "POST") return createWorkItem(req, env, who, match[1], ctx);
   }
   match = p.match(/^\/api\/items\/([^/]+)$/);
   if (match) {
     if (m === "GET") return getWorkItem(env, who, match[1]);
-    if (m === "PATCH") return updateWorkItem(req, env, who, match[1]);
+    if (m === "PATCH") return updateWorkItem(req, env, who, match[1], ctx);
     if (m === "DELETE") return deleteWorkItem(env, who, match[1]);
   }
 
   // Comments
   match = p.match(/^\/api\/items\/([^/]+)\/comments$/);
-  if (match && m === "POST") return createComment(req, env, who, match[1]);
+  if (match && m === "POST") return createComment(req, env, who, match[1], ctx);
   match = p.match(/^\/api\/comments\/([^/]+)$/);
   if (match && m === "DELETE") return deleteComment(env, who, match[1]);
 
@@ -160,7 +186,7 @@ async function routeApi(req: Request, env: Env, url: URL): Promise<Response> {
 }
 
 export default {
-  async fetch(req: Request, env: Env): Promise<Response> {
+  async fetch(req: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     withStorage(env);
     const url = new URL(req.url);
 
@@ -176,7 +202,7 @@ export default {
 
     const lang = detectRequestLang(req);
     try {
-      const resp = await routeApi(req, env, url);
+      const resp = await routeApi(req, env, url, ctx);
       return withCors(resp, cors);
     } catch (e) {
       if (e instanceof ApiError) {
@@ -189,6 +215,6 @@ export default {
 
   async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
     withStorage(env);
-    await cleanupOrphanAttachments(env);
+    await Promise.all([cleanupOrphanAttachments(env), cleanupOldNotifications(env)]);
   },
 };
