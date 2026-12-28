@@ -1,7 +1,6 @@
-// Attachment upload/download/delete using R2 or DO Blobs fallback transparently.
+// Attachment upload/download/delete using R2, S3-compatible storage, or DO Blobs fallback transparently.
 
 import { maxAttachmentBytes, maxStorageBytes, type Who } from "../auth";
-import { storageBackend } from "../blobs";
 import type { Env } from "../env";
 import { fail, json, newId, now } from "../http";
 import { requireProjectAccess } from "./projects";
@@ -27,21 +26,6 @@ function contentDisposition(filename: string, inline: boolean): string {
   const fallback = filename.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
   const encoded = encodeURIComponent(filename);
   return `${inline ? "inline" : "attachment"}; filename="${fallback}"; filename*=UTF-8''${encoded}`;
-}
-
-export async function getStorageInfo(env: Env, who: Who): Promise<Response> {
-  if (who.role !== "admin") fail("forbidden", "仅系统管理员可执行此操作");
-  const row = await env.DB.prepare(
-    "SELECT COALESCE(SUM(size_bytes), 0) AS used_bytes, COUNT(*) AS file_count FROM attachments WHERE deleted_at IS NULL",
-  ).first<{ used_bytes: number; file_count: number }>();
-
-  return json({
-    backend: storageBackend(env),
-    used_bytes: Number(row?.used_bytes ?? 0),
-    file_count: Number(row?.file_count ?? 0),
-    max_storage_bytes: maxStorageBytes(env),
-    max_attachment_bytes: maxAttachmentBytes(env),
-  });
 }
 
 export async function uploadAttachment(req: Request, env: Env, who: Who, projectId: string): Promise<Response> {

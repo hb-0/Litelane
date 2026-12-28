@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { apiFetch, formatTime } from "./api";
-import { AdminStorageView, AdminUsersView } from "./components/AdminUsersView";
+import { AdminStorageView } from "./components/AdminStorageView";
+import { AdminUsersView } from "./components/AdminUsersView";
 import { BugStatsView } from "./components/BugStatsView";
 import { CreateItemModal } from "./components/CreateItemModal";
 import { CreateSubmissionModal } from "./components/CreateSubmissionModal";
@@ -656,7 +657,14 @@ export const App: React.FC = () => {
   const canOwnerProject = currentProject ? currentProject.my_role === "owner" || me.role === "admin" : false;
   const listKind: ItemKind | null = tab === "stories" ? "story" : tab === "tasks" ? "task" : tab === "bugs" ? "bug" : null;
   const storageTip = status
-    ? `${t(lang, "storageMode")}\n${t(lang, status.storage_backend === "r2" ? "storageR2" : "storageDo")}`
+    ? `${t(lang, "storageMode")}\n${t(
+        lang,
+        status.storage_backend === "r2"
+          ? "storageR2"
+          : status.storage_backend === "s3"
+            ? "storageS3"
+            : "storageDo",
+      )}`
     : "";
   const langThemeControls = (
     <>
@@ -1110,7 +1118,15 @@ export const App: React.FC = () => {
             </div>
             <div className="content">
               {settingsTab === "users" && <AdminUsersView lang={lang} me={me} onToast={showToast} />}
-              {settingsTab === "storage" && <AdminStorageView lang={lang} />}
+              {settingsTab === "storage" && (
+                <AdminStorageView
+                  lang={lang}
+                  onToast={showToast}
+                  onStorageChanged={() => {
+                    void apiFetch<SystemStatus>("/api/status").then(setStatus).catch(() => {});
+                  }}
+                />
+              )}
               {settingsTab === "webhooks" && <WebhookManager lang={lang} scope="global" onToast={showToast} />}
             </div>
           </>

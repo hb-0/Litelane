@@ -1,0 +1,9 @@
+node_modules
+.wrangler
+.git
+.github
+web/dist
+dist
+test
+*.md
+.dev.vars*

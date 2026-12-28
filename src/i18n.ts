@@ -130,6 +130,16 @@ const ERROR_ZH_TO_EN: Record<string, string> = {
   "附件不存在": "Attachment not found",
   "无权删除该附件": "No permission to delete this attachment",
   "不支持的存储后端配置": "Storage backend is not configured",
+  "S3 Endpoint 必须是合法的 http/https 地址": "S3 Endpoint must be a valid http/https URL",
+  "Bucket 名称不能为空": "Bucket name is required",
+  "Access Key ID 不能为空": "Access Key ID is required",
+  "首次创建 S3 配置时必须填写 Secret Access Key": "Secret Access Key is required when creating a new S3 profile",
+  "请填写 Secret Access Key": "Secret Access Key is required",
+  "不能删除当前正在使用的存储后端": "Cannot delete the currently active storage backend",
+  "请指定目标后端 backend_id": "Please specify the target backend_id",
+  "请指定源存储后端": "Please specify the source storage backend",
+  "请指定目标存储后端": "Please specify the target storage backend",
+  "源后端与目标后端不能相同": "Source and target backends must be different",
   "请指定要标为已读的通知": "Please specify a notification to mark as read",
   "Webhook 不存在": "Webhook not found",
   "Webhook 名称不能为空（最多 60 字）": "Webhook name is required (max 60 chars)",
@@ -181,7 +191,17 @@ export function localizeErrorMessage(message: string, lang: Lang): string {
   if (lang === "zh") return message;
   const exact = ERROR_ZH_TO_EN[message];
   if (exact) return exact;
-  const m = message.match(/^未知路由 (.+)$/);
+  let m = message.match(/^未知路由 (.+)$/);
   if (m) return `Unknown route ${m[1]}`;
+  m = message.match(/^S3 连通性测试失败：(.+)$/);
+  if (m) return `S3 connectivity test failed: ${m[1]}`;
+  m = message.match(/^连通性测试失败：(.+)$/);
+  if (m) return `Connectivity test failed: ${m[1]}`;
+  m = message.match(/^存储后端 (.+) 当前不可用（请检查 Worker 绑定或 S3 配置）$/);
+  if (m) return `Storage backend ${m[1]} is unavailable (check Worker bindings or S3 config)`;
+  m = message.match(/^源存储后端 (.+) 当前不可用$/);
+  if (m) return `Source storage backend ${m[1]} is unavailable`;
+  m = message.match(/^目标存储后端 (.+) 当前不可用$/);
+  if (m) return `Target storage backend ${m[1]} is unavailable`;
   return message;
 }

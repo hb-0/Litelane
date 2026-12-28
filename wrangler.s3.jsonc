@@ -1,0 +1,40 @@
+// Litelane (外部 S3 兼容对象存储版：Backblaze B2 / Oracle OCI / AWS S3 / MinIO 等)
+// 适用于未开通 Cloudflare R2、希望将附件存入任意 S3 兼容存储的部署场景。
+// 请通过 Cloudflare Dashboard 或 `wrangler secret put` 配置：
+//   S3_ENDPOINT、S3_BUCKET、S3_ACCESS_KEY_ID、S3_SECRET_ACCESS_KEY
+// 可选：S3_REGION（默认 auto）、S3_FORCE_PATH_STYLE（默认 true）
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "litelane-s3",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "assets": {
+    "directory": "./web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Limiter"] }
+  ],
+  "triggers": { "crons": ["17 3 * * *"] },
+  "vars": {
+    "SIGNUP": "closed",
+    "MAX_STORAGE_BYTES": "9663676416",
+    "MAX_ATTACHMENT_BYTES": "26214400"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "litelane-db",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "LIMITER", "class_name": "Limiter" }
+    ]
+  }
+}

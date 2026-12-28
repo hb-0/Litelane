@@ -21,7 +21,7 @@ export type WebhookProvider = "feishu" | "wecom" | "dingtalk" | "slack" | "gener
 export interface SystemStatus {
   initialized: boolean;
   signup: "open" | "closed";
-  storage_backend: "r2" | "do";
+  storage_backend: "r2" | "s3" | "do";
   max_attachment_bytes: number;
   max_storage_bytes: number;
 }
@@ -414,12 +414,53 @@ export interface DashboardData {
   recent_activities: Activity[];
 }
 
+export interface StorageBackendSummary {
+  id: string;
+  kind: "r2" | "do" | "s3";
+  label: string;
+  available: boolean;
+  active: boolean;
+}
+
+export interface StorageProfileMasked {
+  id: string;
+  name: string;
+  endpoint: string;
+  bucket: string;
+  region: string;
+  access_key_id: string;
+  has_secret: boolean;
+  force_path_style: boolean;
+  from_env: boolean;
+}
+
 export interface StorageInfo {
-  backend: "r2" | "do";
+  backend: "r2" | "s3" | "do";
   used_bytes: number;
   file_count: number;
   max_storage_bytes: number;
   max_attachment_bytes: number;
+  active_backend: string;
+  default_backend: string;
+  capabilities: { has_r2: boolean; has_do: boolean; env_s3_id: string | null };
+  backends: StorageBackendSummary[];
+  profiles: StorageProfileMasked[];
+}
+
+export interface StorageMigrationResult {
+  ok: boolean;
+  source_backend: string;
+  target_backend: string;
+  clear_target: boolean;
+  phase: "clear" | "copy" | "done";
+  done: boolean;
+  cleared: number;
+  copied: number;
+  total: number;
+  bytes_copied: number;
+  missing: number;
+  errors: string[];
+  next_cursor: string | null;
 }
 
 export interface NotificationItem {

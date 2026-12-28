@@ -1,52 +1,13 @@
 import React, { useEffect, useState } from "react";
-import { apiFetch, formatBytes } from "../api";
+import { apiFetch } from "../api";
 import { t, tDynamic } from "../i18n";
-import type { Lang, StorageInfo, SystemRole, User } from "../types";
+import type { Lang, SystemRole, User } from "../types";
 
 interface Props {
   lang: Lang;
   me: User;
   onToast: (msg: string) => void;
 }
-
-export const AdminStorageView: React.FC<{ lang: Lang }> = ({ lang }) => {
-  const [storage, setStorage] = useState<StorageInfo | null>(null);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    void apiFetch<StorageInfo>("/api/admin/storage")
-      .then(setStorage)
-      .catch((err: any) => setError(err?.message ?? "Failed to load"));
-  }, []);
-
-  const pct = storage && storage.max_storage_bytes > 0
-    ? Math.min(100, Math.round((storage.used_bytes / storage.max_storage_bytes) * 100))
-    : 0;
-
-  return (
-    <div>
-      {error && <div className="error-banner">{error}</div>}
-      {storage && (
-        <div className="panel">
-          <div className="panel-head">
-            <h2>{t(lang, "storageMode")}</h2>
-            <span className={`badge ${storage.backend === "r2" ? "badge-done" : "badge-review"}`}>
-              {storage.backend === "r2" ? t(lang, "storageR2") : t(lang, "storageDo")}
-            </span>
-          </div>
-          <div className="progress-bar">
-            <div className="progress-fill" style={{ width: `${pct}%` }} />
-          </div>
-          <div style={{ display: "flex", gap: 18, flexWrap: "wrap" }} className="muted">
-            <span>{t(lang, "storageUsed")}: {formatBytes(storage.used_bytes)} / {formatBytes(storage.max_storage_bytes)} ({pct}%)</span>
-            <span>{t(lang, "storageFiles")}: {storage.file_count}</span>
-            <span>{t(lang, "singleFileLimit")}: {formatBytes(storage.max_attachment_bytes)}</span>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-};
 
 export const AdminUsersView: React.FC<Props> = ({ lang, me, onToast }) => {
   const [users, setUsers] = useState<User[]>([]);

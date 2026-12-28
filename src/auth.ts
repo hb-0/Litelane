@@ -45,13 +45,13 @@ interface UserRow extends PublicUser {
 export function maxStorageBytes(env: Env): number {
   const n = Number(env.MAX_STORAGE_BYTES);
   if (Number.isSafeInteger(n) && n > 0) return n;
-  return storageBackend(env) === "r2" ? 9_663_676_416 : 4_294_967_296;
+  return storageBackend(env) === "do" ? 4_294_967_296 : 9_663_676_416;
 }
 
 export function maxAttachmentBytes(env: Env): number {
   const n = Number(env.MAX_ATTACHMENT_BYTES);
   if (Number.isSafeInteger(n) && n > 0) return n;
-  return storageBackend(env) === "r2" ? 26_214_400 : 10_485_760;
+  return storageBackend(env) === "do" ? 10_485_760 : 26_214_400;
 }
 
 export function validUsername(s: unknown): s is string {

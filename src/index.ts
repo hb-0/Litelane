@@ -16,17 +16,25 @@ import {
   updateMe,
   updateUserByAdmin,
 } from "./auth";
-import { withStorage } from "./blobs";
+import { applyActiveStorage } from "./blobs";
 import type { Env } from "./env";
 import { ApiError, errorResponse, fail, json } from "./http";
 import { detectRequestLang } from "./i18n";
+import { ensureSchema } from "./schema";
 import {
   cleanupOrphanAttachments,
   deleteAttachment,
   downloadAttachment,
-  getStorageInfo,
   uploadAttachment,
 } from "./routes/attachments";
+import {
+  getStorageInfo,
+  handleAdminStorageDeleteProfile,
+  handleAdminStorageMigrate,
+  handleAdminStorageSaveProfile,
+  handleAdminStorageSwitch,
+  handleAdminStorageTest,
+} from "./routes/storage-admin";
 import {
   batchUpdateWorkItems,
   createComment,
@@ -143,13 +151,19 @@ async function routeApi(req: Request, env: Env, url: URL, ctx?: ExecutionContext
   if (m === "GET" && p === "/api/notifications") return listNotifications(req, env, who);
   if (m === "POST" && p === "/api/notifications/read") return markNotificationsRead(req, env, who);
   if (m === "GET" && p === "/api/admin/storage") return getStorageInfo(env, who);
+  if (m === "POST" && p === "/api/admin/storage/profiles") return handleAdminStorageSaveProfile(req, env, who);
+  let match = p.match(/^\/api\/admin\/storage\/profiles\/([^/]+)$/);
+  if (match && m === "DELETE") return handleAdminStorageDeleteProfile(env, who, match[1]);
+  if (m === "POST" && p === "/api/admin/storage/test") return handleAdminStorageTest(req, env, who);
+  if (m === "POST" && p === "/api/admin/storage/switch") return handleAdminStorageSwitch(req, env, who);
+  if (m === "POST" && p === "/api/admin/storage/migrate") return handleAdminStorageMigrate(req, env, who);
   if (m === "GET" && p === "/api/admin/webhooks") return listGlobalWebhooks(env, who);
   if (m === "POST" && p === "/api/admin/webhooks") return createGlobalWebhook(req, env, who);
 
   // Users
   if (m === "GET" && p === "/api/users") return listUsers(env, who);
   if (m === "POST" && p === "/api/users") return createUserByAdmin(req, env, who);
-  let match = p.match(/^\/api\/users\/([^/]+)$/);
+  match = p.match(/^\/api\/users\/([^/]+)$/);
   if (match && m === "PATCH") return updateUserByAdmin(req, env, who, match[1]);
 
   // Projects & members
@@ -301,7 +315,6 @@ async function routeApi(req: Request, env: Env, url: URL, ctx?: ExecutionContext
 
 export default {
   async fetch(req: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
-    withStorage(env);
     const url = new URL(req.url);
 
     if (!url.pathname.startsWith("/api/")) {
@@ -316,6 +329,8 @@ export default {
 
     const lang = detectRequestLang(req);
     try {
+      await ensureSchema(env.DB);
+      await applyActiveStorage(env);
       const resp = await routeApi(req, env, url, ctx);
       return withCors(resp, cors);
     } catch (e) {
@@ -328,7 +343,8 @@ export default {
   },
 
   async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
-    withStorage(env);
+    await ensureSchema(env.DB);
+    await applyActiveStorage(env, { force: true });
     await Promise.all([cleanupOrphanAttachments(env), cleanupOldNotifications(env)]);
   },
 };
