@@ -685,15 +685,31 @@ export const App: React.FC = () => {
             <span>Litelane</span>
           </div>
           {status && (
-            <span
-              className="badge badge-muted tooltip-end"
-              data-tooltip={storageTip}
-              aria-label={storageTip.replace("\n", lang === "zh" ? "：" : ": ")}
-              role="note"
-              tabIndex={0}
-            >
-              {status.storage_backend.toUpperCase()}
-            </span>
+            me.role === "admin" ? (
+              <button
+                type="button"
+                className="badge badge-muted tooltip-end"
+                style={{ border: "none", cursor: "pointer" }}
+                data-tooltip={`${storageTip}\n${lang === "zh" ? "点击管理存储与迁移" : "Click to manage storage & migration"}`}
+                aria-label={`${storageTip.replace("\n", lang === "zh" ? "：" : ": ")} (${t(lang, "storageAdmin")})`}
+                onClick={() => {
+                  setPage({ type: "settings" });
+                  setSettingsTab("storage");
+                }}
+              >
+                {status.storage_backend.toUpperCase()}
+              </button>
+            ) : (
+              <span
+                className="badge badge-muted tooltip-end"
+                data-tooltip={storageTip}
+                aria-label={storageTip.replace("\n", lang === "zh" ? "：" : ": ")}
+                role="note"
+                tabIndex={0}
+              >
+                {status.storage_backend.toUpperCase()}
+              </span>
+            )
           )}
         </div>
 

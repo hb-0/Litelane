@@ -565,6 +565,7 @@ export const AdminStorageView: React.FC<Props> = ({ lang, onToast, onStorageChan
                     onChange={(e) => setDraft({ ...draft, name: e.target.value })}
                     placeholder="Backblaze B2 / MinIO"
                     autoComplete="off"
+                    data-1p-ignore=""
                     data-lpignore="true"
                   />
                 </div>
@@ -576,6 +577,7 @@ export const AdminStorageView: React.FC<Props> = ({ lang, onToast, onStorageChan
                     onChange={(e) => setDraft({ ...draft, region: e.target.value })}
                     placeholder="auto / us-west-004"
                     autoComplete="off"
+                    data-1p-ignore=""
                     data-lpignore="true"
                   />
                 </div>
@@ -589,6 +591,7 @@ export const AdminStorageView: React.FC<Props> = ({ lang, onToast, onStorageChan
                   placeholder="https://s3.us-west-004.backblazeb2.com"
                   required
                   autoComplete="off"
+                  data-1p-ignore=""
                   data-lpignore="true"
                 />
               </div>
@@ -601,6 +604,7 @@ export const AdminStorageView: React.FC<Props> = ({ lang, onToast, onStorageChan
                   placeholder="litelane-attachments"
                   required
                   autoComplete="off"
+                  data-1p-ignore=""
                   data-lpignore="true"
                 />
               </div>
@@ -612,6 +616,7 @@ export const AdminStorageView: React.FC<Props> = ({ lang, onToast, onStorageChan
                   onChange={(e) => setDraft({ ...draft, access_key_id: e.target.value })}
                   required
                   autoComplete="off"
+                  data-1p-ignore=""
                   data-lpignore="true"
                 />
               </div>
@@ -626,6 +631,7 @@ export const AdminStorageView: React.FC<Props> = ({ lang, onToast, onStorageChan
                   onChange={(e) => setDraft({ ...draft, secret_access_key: e.target.value })}
                   required={!editingProfile}
                   autoComplete="new-password"
+                  data-1p-ignore=""
                   data-lpignore="true"
                   placeholder={editingProfile ? t(lang, "storageSecretKeepHint") : ""}
                 />
