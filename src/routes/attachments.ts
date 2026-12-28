@@ -76,7 +76,7 @@ export async function uploadAttachment(req: Request, env: Env, who: Who, project
   }
 
   const id = newId("att_");
-  const storageKey = `p/${projectId}/${id}`;
+  const storageKey = `litelane/${projectId}/${id}`;
   const t = now();
 
   await env.ATTACHMENTS.put(storageKey, fileBytes, {

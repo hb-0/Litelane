@@ -143,8 +143,8 @@ describe("Dynamic storage backend switching & simplified full migration", () => 
     expect(up2.status).toBe(201);
     const att2Id = up2.json.attachment.id as string;
 
-    const r2Key1 = `p/${projectId}/${att1Id}`;
-    const r2Key2 = `p/${projectId}/${att2Id}`;
+    const r2Key1 = `litelane/${projectId}/${att1Id}`;
+    const r2Key2 = `litelane/${projectId}/${att2Id}`;
     expect(await rawR2.head(r2Key1)).not.toBeNull();
     expect(await rawR2.head(r2Key2)).not.toBeNull();
 
@@ -171,8 +171,8 @@ describe("Dynamic storage backend switching & simplified full migration", () => 
     expect(info.json.profiles[0].secret_access_key).toBeUndefined();
     expect(info.json.profiles[0].has_secret).toBe(true);
 
-    // Pre-populate stale object under `p/` AND an unrelated object outside `p/`
-    s3Store.set("p/stale/old-file", new Uint8Array([1, 2, 3]));
+    // Pre-populate stale object under `litelane/` AND an unrelated object outside `litelane/`
+    s3Store.set("litelane/stale/old-file", new Uint8Array([1, 2, 3]));
     s3Store.set("other-app/keep-me", new Uint8Array([9, 9, 9]));
 
     // Full migration WITHOUT clear_target keeps stale object
@@ -187,12 +187,12 @@ describe("Dynamic storage backend switching & simplified full migration", () => 
     expect(migKeep.json.total).toBe(2);
     expect(migKeep.json.missing).toBe(0);
     expect(migKeep.json.done).toBe(true);
-    expect(s3Store.has("p/stale/old-file")).toBe(true);
+    expect(s3Store.has("litelane/stale/old-file")).toBe(true);
     expect(s3Store.has(r2Key1)).toBe(true);
     expect(s3Store.has(r2Key2)).toBe(true);
     expect(s3Store.has("other-app/keep-me")).toBe(true);
 
-    // Full migration WITH clear_target deletes `p/` stale objects first, leaves `other-app/keep-me` untouched, copies all from R2
+    // Full migration WITH clear_target deletes `litelane/` stale objects first, leaves `other-app/keep-me` untouched, copies all from R2
     const migClear = await api("/api/admin/storage/migrate", {
       method: "POST",
       token: adminToken,
@@ -202,7 +202,7 @@ describe("Dynamic storage backend switching & simplified full migration", () => 
     expect(migClear.json.cleared).toBe(3); // old-file + r2Key1 + r2Key2
     expect(migClear.json.copied).toBe(2);
     expect(migClear.json.done).toBe(true);
-    expect(s3Store.has("p/stale/old-file")).toBe(false);
+    expect(s3Store.has("litelane/stale/old-file")).toBe(false);
     expect(s3Store.has(r2Key1)).toBe(true);
     expect(s3Store.has(r2Key2)).toBe(true);
     expect(s3Store.has("other-app/keep-me")).toBe(true);

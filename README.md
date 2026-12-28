@@ -12,10 +12,11 @@ Lightweight ZenTao-inspired online project management app built on **Cloudflare 
 
 - **Single-Worker All-in-One Deployment**: Both the React SPA (served via Workers Static Assets with zero Worker CPU cost) and the `/api/*` REST backend live in one Cloudflare Worker.
 - **Three Attachment Storage Modes + Dynamic Switching**:
+  > Note: R2 / S3 / DO Blobs **only store attachment files (images, uploaded files, etc.)** under the `litelane/` key prefix (`litelane/<project_id>/<attachment_id>`). All structured data (users, projects, stories/tasks/bugs, sprints, comments, test cases, etc.) is stored in **D1 / SQLite**.
   - **R2 Mode (Recommended, `wrangler.jsonc`)**: Stores attachments in Cloudflare R2 (10 GB free storage, zero egress fees; default 9 GiB total cap / 25 MiB per file).
   - **External S3-Compatible Mode (`wrangler.s3.jsonc`)**: Stores attachments in any S3-compatible bucket (Backblaze B2, Oracle OCI, Cloudflare R2 S3 API, AWS S3, MinIO; default 9 GiB total cap / 25 MiB per file).
   - **DO Blobs Cardless Free Mode (`wrangler.do.jsonc`)**: Stores attachments in Durable Objects SQLite (1 MiB chunks) when R2 is not enabled on your Cloudflare account (default 4 GiB total cap / 10 MiB per file).
-  - Admins can also add S3 profiles, switch the active backend, and run **full data migration** (with an optional *clear target prefix `p/` first* checkbox) directly under **Settings → Storage**.
+  - Admins can also add S3 profiles, switch the active backend, and run **full data migration** (with an optional *clear target prefix `litelane/` first* checkbox) directly under **Settings → Storage**.
 - **End-to-End R&D Workflow**:
   - **My Workspace**: Open Bugs / Tasks / Stories assigned to you, project shortcuts, and recent activity feed.
   - **Projects & RBAC**: Project isolation with Owner / Member / Viewer roles, plus System Admin user management and storage quota monitoring.
@@ -23,6 +24,28 @@ Lightweight ZenTao-inspired online project management app built on **Cloudflare 
   - **Drag-and-Drop Kanban**: Filter by Sprint, item kind, or assignee; dragging cards across columns maps cleanly to each item type's valid status.
   - **Safe Markdown & Paste Screenshots**: Descriptions and comments support XSS-safe Markdown rendering and `Ctrl+V` clipboard screenshot upload (all attachments are protected by project-level auth).
   - **Bilingual (EN / ZH)**: Instant language switching across both the Web UI and API error responses.
+
+## Screenshots
+
+### My Workspace
+
+![Litelane My Workspace](.github/assets/workspace.jpg)
+
+### Sprints & Burndown Chart
+
+![Litelane Sprints and Burndown Chart](.github/assets/sprint-burndown.jpg)
+
+### Drag-and-Drop Kanban
+
+![Litelane Kanban Board](.github/assets/kanban.jpg)
+
+### Story Detail & Traceability
+
+![Litelane Story Detail](.github/assets/story-detail.jpg)
+
+### Test Management & Sprint Runs
+
+![Litelane Test Management](.github/assets/test-runs.jpg)
 
 ## Local Development & Testing
 

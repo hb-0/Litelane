@@ -12,10 +12,11 @@
 
 - **单 Worker 一体化部署**：前端 SPA（Workers Static Assets，免 Worker CPU 消耗）与后端 `/api/*` 运行在同一个 Cloudflare Worker 内。
 - **三存储模式与动态切换**：
+  > 说明：R2 / 外部 S3 / DO Blobs **仅存放附件文件（图片、上传文件等）**，对象 Key 统一为 `litelane/<project_id>/<attachment_id>`；用户、项目、需求/任务/缺陷、迭代、评论、测试用例等结构化数据均存放在 **D1 / SQLite** 中。
   - **R2 完整版（推荐，`wrangler.jsonc`）**：使用 Cloudflare R2 存附件（10 GB 免费空间 + 零出站流量费，默认总上限 9 GiB / 单文件 25 MiB）。
   - **外部 S3 兼容存储版（`wrangler.s3.jsonc`）**：支持 Backblaze B2、Oracle OCI、Cloudflare R2（S3 接口）、AWS S3、MinIO 等任意 S3 兼容对象存储（默认总上限 9 GiB / 单文件 25 MiB）。
   - **DO Blobs 免绑卡纯免费版（`wrangler.do.jsonc`）**：未开通 R2 时自动用 Durable Objects SQLite（1 MiB 分片）兜底存附件（默认总上限 4 GiB / 单文件 10 MiB）。
-  - 系统管理员可在「系统设置 → 存储管理」中直接添加 S3 配置、测试连通性、动态切换当前后端，以及执行**全量数据迁移**（支持勾选是否先清空目标库 `p/` 前缀对象）。
+  - 系统管理员可在「系统设置 → 存储管理」中直接添加 S3 配置、测试连通性、动态切换当前后端，以及执行**全量数据迁移**（支持勾选是否先清空目标库 `litelane/` 前缀对象）。
 - **核心研发闭环**：
   - **我的地盘**：指派给我的待办 Bug / 任务 / 需求汇总、参与项目快捷入口与近期动态。
   - **项目与权限**：多项目隔离、项目管理员（Owner）/ 成员（Member）/ 只读（Viewer）角色，系统管理员可管理团队成员并查看附件存储用量。
@@ -23,6 +24,28 @@
   - **拖拽看板（Kanban）**：按迭代、类型、指派人筛选，跨列拖拽自动按工作项类型流转合法状态。
   - **安全 Markdown 与粘贴截图上传**：描述与评论均支持无 XSS 风险的 Markdown 渲染及 `Ctrl+V` 直接粘贴截图上传（所有附件均受项目权限保护）。
   - **中英双语**：前后端界面与 API 报错实时切换简体中文 / English。
+
+## 界面预览
+
+### 我的地盘
+
+![Litelane 我的地盘](.github/assets/workspace.jpg)
+
+### 迭代与燃尽图
+
+![Litelane 迭代与燃尽图](.github/assets/sprint-burndown.jpg)
+
+### 拖拽看板
+
+![Litelane 拖拽看板](.github/assets/kanban.jpg)
+
+### 需求详情与关联追踪
+
+![Litelane 需求详情与关联追踪](.github/assets/story-detail.jpg)
+
+### 测试管理与迭代执行
+
+![Litelane 测试管理与迭代执行](.github/assets/test-runs.jpg)
 
 ## 本地开发与测试
 

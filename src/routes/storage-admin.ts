@@ -41,7 +41,7 @@ interface BackendSummary {
 
 const kindOf = (id: string): "r2" | "do" | "s3" => (id.startsWith("s3:") ? "s3" : id === "do" ? "do" : "r2");
 
-const ATTACHMENT_PREFIX = "p/";
+const ATTACHMENT_PREFIX = "litelane/";
 const CLEAR_PAGE_LIMIT = 500;
 
 function requireAdmin(who: Who) {
@@ -308,7 +308,7 @@ async function clearPrefixPage(bucket: R2Bucket, prefix: string, cursor?: string
 
 /**
  * Simplified full migration from `source_backend` to `target_backend` (defaults to active backend).
- * Optionally clears all objects under prefix `p/` in the target backend first.
+ * Optionally clears all objects under prefix `litelane/` in the target backend first.
  * Supports both one-shot execution (when `phase` and `batch_size` are omitted) and
  * paginated execution (used by the Web UI to stay within Cloudflare Free subrequest limits).
  */
@@ -346,12 +346,12 @@ export async function handleAdminStorageMigrate(req: Request, env: Env, who: Who
   let missing = 0;
   const errors: string[] = [];
 
-  // Phase 1: Clear target bucket (`p/` prefix) if requested.
+  // Phase 1: Clear target bucket (`litelane/` prefix) if requested.
   if (body.phase === "clear" || (!body.phase && clearTarget)) {
     if (isPaged) {
       const page = await clearPrefixPage(target!, ATTACHMENT_PREFIX);
       cleared += page.deleted;
-      // Check if more objects remain under prefix `p/` after deletion.
+      // Check if more objects remain under prefix `litelane/` after deletion.
       const more = page.deleted > 0 ? await target!.list({ prefix: ATTACHMENT_PREFIX, limit: 1 }) : { objects: [] };
       const stillClearing = more.objects.length > 0;
       return json({

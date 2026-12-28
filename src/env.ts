@@ -3,7 +3,7 @@ import type { Limiter } from "./limiter";
 
 export interface Env {
   DB: D1Database;
-  /** Primary attachment storage (R2). Key format: `p/<project_id>/<attachment_id>`. */
+  /** Primary attachment storage (R2). Key format: `litelane/<project_id>/<attachment_id>`. */
   ATTACHMENTS?: R2Bucket;
   /** Optional Durable Object blob fallback when R2 and S3 are not configured; `withStorage` adapts it onto `ATTACHMENTS`. */
   BLOBS?: DurableObjectNamespace<Blobs>;

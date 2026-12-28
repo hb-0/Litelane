@@ -342,15 +342,15 @@ const DICT = {
   storagePathStyle: { zh: "使用 Path-Style URL（B2 / OCI / R2 / MinIO 推荐开启）", en: "Use Path-Style URLs (recommended for B2 / OCI / R2 / MinIO)" },
   storageMigrateTitle: { zh: "数据全量迁移", en: "Full Data Migration" },
   storageMigrateDesc: {
-    zh: "将源后端中的全部有效附件全量复制到目标后端（不删除源后端数据）。可选先清空目标后端 p/ 目录下的现有附件。",
-    en: "Copy all active attachments from source to target backend (source objects are kept). Optionally clear existing objects under prefix p/ in the target backend first.",
+    zh: "将源后端中的全部有效附件全量复制到目标后端（不删除源后端数据）。可选先清空目标后端 litelane/ 目录下的现有附件。",
+    en: "Copy all active attachments from source to target backend (source objects are kept). Optionally clear existing objects under prefix litelane/ in the target backend first.",
   },
   storageSource: { zh: "源存储后端", en: "Source Backend" },
   storageTarget: { zh: "目标存储后端", en: "Target Backend" },
-  storageClearTarget: { zh: "迁移前先清空目标库（删除目标存储 p/ 前缀下的全部对象）", en: "Clear target storage before migrating (delete all objects under prefix p/)" },
+  storageClearTarget: { zh: "迁移前先清空目标库（删除目标存储 litelane/ 前缀下的全部对象）", en: "Clear target storage before migrating (delete all objects under prefix litelane/)" },
   storageClearWarn: {
-    zh: "警告：目标库中 p/ 前缀下的所有现有附件对象将被永久删除，然后再从源库全量复制。",
-    en: "Warning: All existing objects under prefix p/ in the target backend will be permanently deleted before copying from source.",
+    zh: "警告：目标库中 litelane/ 前缀下的所有现有附件对象将被永久删除，然后再从源库全量复制。",
+    en: "Warning: All existing objects under prefix litelane/ in the target backend will be permanently deleted before copying from source.",
   },
   storageStartMigrate: { zh: "开始全量迁移", en: "Start Full Migration" },
   storageMigrating: { zh: "迁移中…", en: "Migrating…" },
@@ -362,8 +362,8 @@ const DICT = {
     en: 'Migrate all active attachments from "{src}" to "{dst}"? Source data will be kept.',
   },
   storageMigrateClearConfirm: {
-    zh: "警告：将先清空目标后端「{dst}」中 p/ 前缀下的全部对象，再从「{src}」全量迁移！是否继续？",
-    en: 'WARNING: This will DELETE all objects under prefix p/ in target "{dst}" before copying everything from "{src}". Continue?',
+    zh: "警告：将先清空目标后端「{dst}」中 litelane/ 前缀下的全部对象，再从「{src}」全量迁移！是否继续？",
+    en: 'WARNING: This will DELETE all objects under prefix litelane/ in target "{dst}" before copying everything from "{src}". Continue?',
   },
   storageNeedTwoBackends: {
     zh: "请至少配置两个可用的存储后端（例如新增一个 S3 配置）后再执行迁移。",
