@@ -29,23 +29,23 @@ Lightweight ZenTao-inspired online project management app built on **Cloudflare 
 
 ### My Workspace
 
-![Litelane My Workspace](.github/assets/workspace.jpg)
+![Litelane My Workspace](.github/assets/workspace-en.jpg)
 
 ### Sprints & Burndown Chart
 
-![Litelane Sprints and Burndown Chart](.github/assets/sprint-burndown.jpg)
+![Litelane Sprints and Burndown Chart](.github/assets/sprint-burndown-en.jpg)
 
 ### Drag-and-Drop Kanban
 
-![Litelane Kanban Board](.github/assets/kanban.jpg)
+![Litelane Kanban Board](.github/assets/kanban-en.jpg)
 
 ### Story Detail & Traceability
 
-![Litelane Story Detail](.github/assets/story-detail.jpg)
+![Litelane Story Detail](.github/assets/story-detail-en.jpg)
 
 ### Test Management & Sprint Runs
 
-![Litelane Test Management](.github/assets/test-runs.jpg)
+![Litelane Test Management](.github/assets/test-runs-en.jpg)
 
 ## Local Development & Testing
 
