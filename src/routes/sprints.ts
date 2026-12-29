@@ -45,7 +45,7 @@ export async function listSprints(env: Env, who: Who, projectId: string): Promis
               COALESCE(SUM(CASE WHEN si.status IN ('done', 'closed') THEN 0 ELSE COALESCE(si.remaining_hours, si.estimate_hours, 0) END), 0) AS remaining_hours
          FROM sprints s
          LEFT JOIN sprint_items si ON si.sprint_id = s.id
-        WHERE s.project_id = ?
+        WHERE s.project_id = ? AND s.deleted_at IS NULL
         GROUP BY s.id
         ORDER BY CASE s.status WHEN 'active' THEN 0 WHEN 'planned' THEN 1 ELSE 2 END, s.created_at DESC`,
     )
@@ -105,7 +105,7 @@ export async function createSprint(req: Request, env: Env, who: Who, projectId: 
 }
 
 export async function updateSprint(req: Request, env: Env, who: Who, sprintId: string): Promise<Response> {
-  const existing = await env.DB.prepare("SELECT * FROM sprints WHERE id = ?").bind(sprintId).first<SprintRow>();
+  const existing = await env.DB.prepare("SELECT * FROM sprints WHERE id = ? AND deleted_at IS NULL").bind(sprintId).first<SprintRow>();
   if (!existing) fail("not_found", "迭代不存在");
   await requireProjectAccess(env, existing.project_id, who, "member");
 
@@ -144,7 +144,7 @@ export async function updateSprint(req: Request, env: Env, who: Who, sprintId: s
   if (existing.status !== "closed" && nextStatus === "closed") {
     if (body.unfinished_action === "move" && body.target_sprint_id) {
       const target = await env.DB.prepare(
-        "SELECT id FROM sprints WHERE id = ? AND project_id = ? AND status != 'closed' AND id != ?",
+        "SELECT id FROM sprints WHERE id = ? AND project_id = ? AND status != 'closed' AND id != ? AND deleted_at IS NULL",
       )
         .bind(body.target_sprint_id, existing.project_id, sprintId)
         .first<{ id: string }>();
@@ -199,21 +199,15 @@ export async function updateSprint(req: Request, env: Env, who: Who, sprintId: s
 }
 
 export async function deleteSprint(env: Env, who: Who, sprintId: string): Promise<Response> {
-  const existing = await env.DB.prepare("SELECT * FROM sprints WHERE id = ?").bind(sprintId).first<SprintRow>();
+  const existing = await env.DB.prepare("SELECT * FROM sprints WHERE id = ? AND deleted_at IS NULL").bind(sprintId).first<SprintRow>();
   if (!existing) fail("not_found", "迭代不存在");
   await requireProjectAccess(env, existing.project_id, who, "owner");
 
-  await env.DB.batch([
-    env.DB.prepare("DELETE FROM work_item_sprints WHERE sprint_id = ?").bind(sprintId),
-    env.DB.prepare(
-      `UPDATE work_items
-          SET sprint_id = (SELECT ws.sprint_id FROM work_item_sprints ws WHERE ws.item_id = work_items.id LIMIT 1),
-              updated_at = ?
-        WHERE project_id = ? AND sprint_id = ?`,
-    ).bind(now(), existing.project_id, sprintId),
-    env.DB.prepare("DELETE FROM sprints WHERE id = ?").bind(sprintId),
-  ]);
-  return json({ ok: true });
+  const t = now();
+  await env.DB.prepare("UPDATE sprints SET deleted_at = ?, deleted_by = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL")
+    .bind(t, who.user, t, sprintId)
+    .run();
+  return json({ ok: true, trashed: true });
 }
 
 // ---------------------------------------------------------------------------
@@ -243,7 +237,7 @@ function round2(n: number): number {
 }
 
 export async function getSprintBurndown(env: Env, who: Who, sprintId: string): Promise<Response> {
-  const sprint = await env.DB.prepare("SELECT * FROM sprints WHERE id = ?").bind(sprintId).first<SprintRow>();
+  const sprint = await env.DB.prepare("SELECT * FROM sprints WHERE id = ? AND deleted_at IS NULL").bind(sprintId).first<SprintRow>();
   if (!sprint) fail("not_found", "迭代不存在");
   await requireProjectAccess(env, sprint.project_id, who, "viewer");
 

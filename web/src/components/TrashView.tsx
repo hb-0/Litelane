@@ -1,7 +1,15 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { apiFetch, formatTime } from "../api";
 import { t, tDynamic } from "../i18n";
-import type { Lang, ProjectSummary, TrashedProject, TrashedWorkItem } from "../types";
+import type {
+  Lang,
+  ProjectSummary,
+  TrashedProject,
+  TrashedSprint,
+  TrashedTestCase,
+  TrashedTestSubmission,
+  TrashedWorkItem,
+} from "../types";
 
 interface Props {
   lang: Lang;
@@ -13,7 +21,7 @@ interface Props {
   onToast: (msg: string) => void;
 }
 
-type TrashTab = "items" | "projects";
+type TrashTab = "items" | "sprints" | "cases" | "submissions" | "projects";
 
 function formatDaysLeft(lang: Lang, expiresAt: number): string {
   const diffMs = expiresAt - Date.now();
@@ -34,6 +42,9 @@ export const TrashView: React.FC<Props> = ({
   const [tab, setTab] = useState<TrashTab>("items");
   const [projectFilter, setProjectFilter] = useState("");
   const [items, setItems] = useState<TrashedWorkItem[]>([]);
+  const [sprints, setSprints] = useState<TrashedSprint[]>([]);
+  const [cases, setCases] = useState<TrashedTestCase[]>([]);
+  const [submissions, setSubmissions] = useState<TrashedTestSubmission[]>([]);
   const [trashedProjects, setTrashedProjects] = useState<TrashedProject[]>([]);
   const [retentionDays, setRetentionDays] = useState(initialRetentionDays);
   const [retentionInput, setRetentionInput] = useState(String(initialRetentionDays));
@@ -50,11 +61,26 @@ export const TrashView: React.FC<Props> = ({
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
+    const qs = projectFilter ? `?project_id=${encodeURIComponent(projectFilter)}` : "";
     try {
       if (tab === "items") {
-        const qs = projectFilter ? `?project_id=${encodeURIComponent(projectFilter)}` : "";
         const res = await apiFetch<{ retention_days: number; items: TrashedWorkItem[] }>(`/api/trash/items${qs}`);
         setItems(res.items);
+        setRetentionDays(res.retention_days);
+        setRetentionInput(String(res.retention_days));
+      } else if (tab === "sprints") {
+        const res = await apiFetch<{ retention_days: number; sprints: TrashedSprint[] }>(`/api/trash/sprints${qs}`);
+        setSprints(res.sprints);
+        setRetentionDays(res.retention_days);
+        setRetentionInput(String(res.retention_days));
+      } else if (tab === "cases") {
+        const res = await apiFetch<{ retention_days: number; test_cases: TrashedTestCase[] }>(`/api/trash/test-cases${qs}`);
+        setCases(res.test_cases);
+        setRetentionDays(res.retention_days);
+        setRetentionInput(String(res.retention_days));
+      } else if (tab === "submissions") {
+        const res = await apiFetch<{ retention_days: number; submissions: TrashedTestSubmission[] }>(`/api/trash/test-submissions${qs}`);
+        setSubmissions(res.submissions);
         setRetentionDays(res.retention_days);
         setRetentionInput(String(res.retention_days));
       } else {
@@ -100,12 +126,19 @@ export const TrashView: React.FC<Props> = ({
     }
   }
 
+  function apiBaseFor(kind: TrashTab, id: string): string {
+    if (kind === "items") return `/api/items/${id}`;
+    if (kind === "sprints") return `/api/sprints/${id}`;
+    if (kind === "cases") return `/api/test-cases/${id}`;
+    if (kind === "submissions") return `/api/test-submissions/${id}`;
+    return `/api/projects/${id}`;
+  }
+
   async function restoreEntry(id: string) {
     setBusyId(id);
     setError("");
     try {
-      const path = tab === "items" ? `/api/items/${id}/restore` : `/api/projects/${id}/restore`;
-      await apiFetch(path, { method: "POST" });
+      await apiFetch(`${apiBaseFor(tab, id)}/restore`, { method: "POST" });
       onToast(t(lang, "restoredToast"));
       await load();
       onChanged?.();
@@ -121,8 +154,7 @@ export const TrashView: React.FC<Props> = ({
     setBusyId(id);
     setError("");
     try {
-      const path = tab === "items" ? `/api/items/${id}/permanent` : `/api/projects/${id}/permanent`;
-      await apiFetch(path, { method: "DELETE" });
+      await apiFetch(`${apiBaseFor(tab, id)}/permanent`, { method: "DELETE" });
       onToast(t(lang, "permanentlyDeletedToast"));
       await load();
       onChanged?.();
@@ -133,7 +165,47 @@ export const TrashView: React.FC<Props> = ({
     }
   }
 
-  const filterableProjects = projects.filter((p) => isAdmin || p.my_role !== "viewer");
+  const filterableProjects = projects.filter((p) => {
+    if (isAdmin) return true;
+    if (tab === "sprints") return p.my_role === "owner";
+    return p.my_role !== "viewer";
+  });
+
+  const hintText =
+    tab === "items"
+      ? `${t(lang, "trashProjectHint").replace("{days}", String(retentionDays))}${
+          isAdmin ? "" : ` ${t(lang, "trashMemberHint")}`
+        }`
+      : tab === "sprints"
+        ? t(lang, "trashSprintsHint").replace("{days}", String(retentionDays))
+        : tab === "cases"
+          ? t(lang, "trashCasesHint").replace("{days}", String(retentionDays))
+          : tab === "submissions"
+            ? t(lang, "trashSubmissionsHint").replace("{days}", String(retentionDays))
+            : t(lang, "trashSystemHint").replace("{days}", String(retentionDays));
+
+  function renderActions(id: string, confirmMsg: string) {
+    return (
+      <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
+        <button
+          type="button"
+          className="btn btn-xs btn-primary"
+          disabled={busyId === id}
+          onClick={() => void restoreEntry(id)}
+        >
+          {t(lang, "restore")}
+        </button>
+        <button
+          type="button"
+          className="btn btn-xs btn-danger"
+          disabled={busyId === id}
+          onClick={() => void deleteForever(id, confirmMsg)}
+        >
+          {t(lang, "permanentDelete")}
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -167,23 +239,30 @@ export const TrashView: React.FC<Props> = ({
 
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
         <div className="pill-tabs">
-          <button
-            type="button"
-            className={`pill-tab ${tab === "items" ? "active" : ""}`}
-            onClick={() => setTab("items")}
-          >
-            {t(lang, "itemCountLabel")}
-          </button>
-          <button
-            type="button"
-            className={`pill-tab ${tab === "projects" ? "active" : ""}`}
-            onClick={() => setTab("projects")}
-          >
-            {t(lang, "projects")}
-          </button>
+          {(
+            [
+              { key: "items", label: t(lang, "itemCountLabel") },
+              { key: "sprints", label: t(lang, "sprints") },
+              { key: "cases", label: t(lang, "testCases") },
+              { key: "submissions", label: t(lang, "testSubmissions") },
+              { key: "projects", label: t(lang, "projects") },
+            ] as { key: TrashTab; label: string }[]
+          ).map((tb) => (
+            <button
+              key={tb.key}
+              type="button"
+              className={`pill-tab ${tab === tb.key ? "active" : ""}`}
+              onClick={() => {
+                setTab(tb.key);
+                setProjectFilter("");
+              }}
+            >
+              {tb.label}
+            </button>
+          ))}
         </div>
 
-        {tab === "items" && filterableProjects.length > 0 && (
+        {tab !== "projects" && filterableProjects.length > 0 && (
           <select
             className="select select-inline"
             value={projectFilter}
@@ -199,16 +278,10 @@ export const TrashView: React.FC<Props> = ({
         )}
       </div>
 
-      <div className="muted" style={{ fontSize: 13 }}>
-        {tab === "items"
-          ? `${t(lang, "trashProjectHint").replace("{days}", String(retentionDays))}${
-              isAdmin ? "" : ` ${t(lang, "trashMemberHint")}`
-            }`
-          : t(lang, "trashSystemHint").replace("{days}", String(retentionDays))}
-      </div>
+      <div className="muted" style={{ fontSize: 13 }}>{hintText}</div>
 
       <div className="table-wrap">
-        {tab === "items" ? (
+        {tab === "items" && (
           <table className="table">
             <thead>
               <tr>
@@ -224,27 +297,15 @@ export const TrashView: React.FC<Props> = ({
             </thead>
             <tbody>
               {loading ? (
-                <tr>
-                  <td colSpan={8} className="muted" style={{ textAlign: "center", padding: 24 }}>
-                    Loading...
-                  </td>
-                </tr>
+                <tr><td colSpan={8} className="muted" style={{ textAlign: "center", padding: 24 }}>Loading...</td></tr>
               ) : items.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="muted" style={{ textAlign: "center", padding: 24 }}>
-                    {t(lang, "trashEmpty")}
-                  </td>
-                </tr>
+                <tr><td colSpan={8} className="muted" style={{ textAlign: "center", padding: 24 }}>{t(lang, "trashEmpty")}</td></tr>
               ) : (
                 items.map((it) => (
                   <tr key={it.id}>
-                    <td className="item-code">
-                      {it.project_key}-{it.seq}
-                    </td>
+                    <td className="item-code">{it.project_key}-{it.seq}</td>
                     <td className="muted">{it.project_name}</td>
-                    <td>
-                      <span className={`badge badge-${it.kind}`}>{tDynamic(lang, "kind", it.kind)}</span>
-                    </td>
+                    <td><span className={`badge badge-${it.kind}`}>{tDynamic(lang, "kind", it.kind)}</span></td>
                     <td className="item-title-cell">
                       {it.title}
                       {it.attachment_count > 0 && <span className="muted"> 📎{it.attachment_count}</span>}
@@ -252,32 +313,129 @@ export const TrashView: React.FC<Props> = ({
                     <td>{it.deleted_by_name || it.deleted_by_username || "—"}</td>
                     <td className="muted">{formatTime(it.deleted_at, lang)}</td>
                     <td className="muted">{formatDaysLeft(lang, it.expires_at)}</td>
-                    <td>
-                      <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
-                        <button
-                          type="button"
-                          className="btn btn-xs btn-primary"
-                          disabled={busyId === it.id}
-                          onClick={() => void restoreEntry(it.id)}
-                        >
-                          {t(lang, "restore")}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-xs btn-danger"
-                          disabled={busyId === it.id}
-                          onClick={() => void deleteForever(it.id, t(lang, "confirmPermanentDeleteItem"))}
-                        >
-                          {t(lang, "permanentDelete")}
-                        </button>
-                      </div>
-                    </td>
+                    <td>{renderActions(it.id, t(lang, "confirmPermanentDeleteItem"))}</td>
                   </tr>
                 ))
               )}
             </tbody>
           </table>
-        ) : (
+        )}
+
+        {tab === "sprints" && (
+          <table className="table">
+            <thead>
+              <tr>
+                <th>{t(lang, "projectColumn")}</th>
+                <th>{t(lang, "sprintName")}</th>
+                <th>{t(lang, "status")}</th>
+                <th>{t(lang, "itemCountLabel")}</th>
+                <th>{t(lang, "deletedBy")}</th>
+                <th>{t(lang, "deletedAt")}</th>
+                <th>{t(lang, "autoDeleteIn")}</th>
+                <th style={{ width: 190 }}></th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading ? (
+                <tr><td colSpan={8} className="muted" style={{ textAlign: "center", padding: 24 }}>Loading...</td></tr>
+              ) : sprints.length === 0 ? (
+                <tr><td colSpan={8} className="muted" style={{ textAlign: "center", padding: 24 }}>{t(lang, "trashEmpty")}</td></tr>
+              ) : (
+                sprints.map((sp) => (
+                  <tr key={sp.id}>
+                    <td className="muted">{sp.project_name}</td>
+                    <td className="item-title-cell">{sp.name}</td>
+                    <td><span className="badge badge-muted">{tDynamic(lang, "sprint", sp.status)}</span></td>
+                    <td className="muted">{sp.item_count}</td>
+                    <td>{sp.deleted_by_name || sp.deleted_by_username || "—"}</td>
+                    <td className="muted">{formatTime(sp.deleted_at, lang)}</td>
+                    <td className="muted">{formatDaysLeft(lang, sp.expires_at)}</td>
+                    <td>{renderActions(sp.id, t(lang, "confirmPermanentDeleteSprint").replace("{name}", sp.name))}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        )}
+
+        {tab === "cases" && (
+          <table className="table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>{t(lang, "projectColumn")}</th>
+                <th>{t(lang, "title")}</th>
+                <th>{t(lang, "priority")}</th>
+                <th>{t(lang, "deletedBy")}</th>
+                <th>{t(lang, "deletedAt")}</th>
+                <th>{t(lang, "autoDeleteIn")}</th>
+                <th style={{ width: 190 }}></th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading ? (
+                <tr><td colSpan={8} className="muted" style={{ textAlign: "center", padding: 24 }}>Loading...</td></tr>
+              ) : cases.length === 0 ? (
+                <tr><td colSpan={8} className="muted" style={{ textAlign: "center", padding: 24 }}>{t(lang, "trashEmpty")}</td></tr>
+              ) : (
+                cases.map((tc) => (
+                  <tr key={tc.id}>
+                    <td className="item-code">TC-{tc.seq}</td>
+                    <td className="muted">{tc.project_name}</td>
+                    <td className="item-title-cell">{tc.title}</td>
+                    <td><span className={`badge badge-${tc.priority}`}>{tc.priority.toUpperCase()}</span></td>
+                    <td>{tc.deleted_by_name || tc.deleted_by_username || "—"}</td>
+                    <td className="muted">{formatTime(tc.deleted_at, lang)}</td>
+                    <td className="muted">{formatDaysLeft(lang, tc.expires_at)}</td>
+                    <td>{renderActions(tc.id, t(lang, "confirmPermanentDeleteCase"))}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        )}
+
+        {tab === "submissions" && (
+          <table className="table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>{t(lang, "projectColumn")}</th>
+                <th>{t(lang, "title")}</th>
+                <th>{t(lang, "status")}</th>
+                <th>{t(lang, "deletedBy")}</th>
+                <th>{t(lang, "deletedAt")}</th>
+                <th>{t(lang, "autoDeleteIn")}</th>
+                <th style={{ width: 190 }}></th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading ? (
+                <tr><td colSpan={8} className="muted" style={{ textAlign: "center", padding: 24 }}>Loading...</td></tr>
+              ) : submissions.length === 0 ? (
+                <tr><td colSpan={8} className="muted" style={{ textAlign: "center", padding: 24 }}>{t(lang, "trashEmpty")}</td></tr>
+              ) : (
+                submissions.map((sub) => (
+                  <tr key={sub.id}>
+                    <td className="item-code">TR-{sub.seq}</td>
+                    <td className="muted">{sub.project_name}</td>
+                    <td className="item-title-cell">
+                      {sub.title}
+                      {sub.env_version && <span className="muted"> · {sub.env_version}</span>}
+                    </td>
+                    <td><span className="badge badge-muted">{tDynamic(lang, "sub", sub.status)}</span></td>
+                    <td>{sub.deleted_by_name || sub.deleted_by_username || "—"}</td>
+                    <td className="muted">{formatTime(sub.deleted_at, lang)}</td>
+                    <td className="muted">{formatDaysLeft(lang, sub.expires_at)}</td>
+                    <td>{renderActions(sub.id, t(lang, "confirmPermanentDeleteSubmission"))}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        )}
+
+        {tab === "projects" && (
           <table className="table">
             <thead>
               <tr>
@@ -293,17 +451,9 @@ export const TrashView: React.FC<Props> = ({
             </thead>
             <tbody>
               {loading ? (
-                <tr>
-                  <td colSpan={8} className="muted" style={{ textAlign: "center", padding: 24 }}>
-                    Loading...
-                  </td>
-                </tr>
+                <tr><td colSpan={8} className="muted" style={{ textAlign: "center", padding: 24 }}>Loading...</td></tr>
               ) : trashedProjects.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="muted" style={{ textAlign: "center", padding: 24 }}>
-                    {t(lang, "trashEmpty")}
-                  </td>
-                </tr>
+                <tr><td colSpan={8} className="muted" style={{ textAlign: "center", padding: 24 }}>{t(lang, "trashEmpty")}</td></tr>
               ) : (
                 trashedProjects.map((p) => (
                   <tr key={p.id}>
@@ -315,31 +465,12 @@ export const TrashView: React.FC<Props> = ({
                     <td className="muted">{formatTime(p.deleted_at, lang)}</td>
                     <td className="muted">{formatDaysLeft(lang, p.expires_at)}</td>
                     <td>
-                      <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
-                        <button
-                          type="button"
-                          className="btn btn-xs btn-primary"
-                          disabled={busyId === p.id}
-                          onClick={() => void restoreEntry(p.id)}
-                        >
-                          {t(lang, "restore")}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-xs btn-danger"
-                          disabled={busyId === p.id}
-                          onClick={() =>
-                            void deleteForever(
-                              p.id,
-                              t(lang, "confirmPermanentDeleteProject")
-                                .replace("{name}", p.name)
-                                .replace("{key}", p.key),
-                            )
-                          }
-                        >
-                          {t(lang, "permanentDelete")}
-                        </button>
-                      </div>
+                      {renderActions(
+                        p.id,
+                        t(lang, "confirmPermanentDeleteProject")
+                          .replace("{name}", p.name)
+                          .replace("{key}", p.key),
+                      )}
                     </td>
                   </tr>
                 ))

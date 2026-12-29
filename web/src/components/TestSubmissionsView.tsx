@@ -22,6 +22,7 @@ interface Props {
   canEdit: boolean;
   canOwner: boolean;
   meId: string;
+  trashRetentionDays?: number;
   refreshKey: number;
   onOpenItem: (id: string) => void;
   onFileBug: (prefill: BugPrefillFromCase) => void;
@@ -44,6 +45,7 @@ export const TestSubmissionsView: React.FC<Props> = ({
   canEdit,
   canOwner,
   meId,
+  trashRetentionDays = 30,
   refreshKey,
   onOpenItem,
   onFileBug,
@@ -114,10 +116,12 @@ export const TestSubmissionsView: React.FC<Props> = ({
   }
 
   async function removeSubmission(sub: TestSubmission) {
-    if (!confirm(t(lang, "confirmDelete"))) return;
+    const msg = t(lang, "confirmMoveSubmissionToTrash").replace("{days}", String(trashRetentionDays));
+    if (!confirm(msg)) return;
     onError("");
     try {
       await apiFetch(`/api/test-submissions/${sub.id}`, { method: "DELETE" });
+      onToast(t(lang, "itemTrashedToast"));
       if (expandedId === sub.id) setExpandedId(null);
       await loadList();
     } catch (err: any) {

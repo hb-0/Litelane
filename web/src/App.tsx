@@ -1258,11 +1258,13 @@ export const App: React.FC = () => {
                   sprints={sprints}
                   canEdit={canEditProject}
                   canOwner={canOwnerProject}
+                  trashRetentionDays={status?.trash_retention_days ?? 30}
                   onRefresh={() => void refreshCurrent()}
                   onOpenBoard={(spId) => {
                     setSprintFilter(spId);
                     setTab("kanban");
                   }}
+                  onToast={showToast}
                 />
               )}
 
@@ -1276,6 +1278,7 @@ export const App: React.FC = () => {
                   canEdit={canEditProject}
                   canOwner={canOwnerProject}
                   meId={me.id}
+                  trashRetentionDays={status?.trash_retention_days ?? 30}
                   refreshKey={statsRefreshKey}
                   onFileBug={(prefill) =>
                     setCreateModal({

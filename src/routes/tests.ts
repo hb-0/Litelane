@@ -62,7 +62,7 @@ export async function listTestCases(req: Request, env: Env, who: Who, projectId:
   const priority = url.searchParams.get("priority");
   const q = url.searchParams.get("q")?.trim() ?? "";
 
-  const where: string[] = ["tc.project_id = ?"];
+  const where: string[] = ["tc.project_id = ?", "tc.deleted_at IS NULL"];
   const args: unknown[] = [projectId];
 
   if (moduleId) {
@@ -154,7 +154,7 @@ export async function createTestCase(req: Request, env: Env, who: Who, projectId
 }
 
 export async function getTestCase(env: Env, who: Who, caseId: string): Promise<Response> {
-  const row = await env.DB.prepare(`${CASE_SELECT} WHERE tc.id = ?`).bind(caseId).first<Record<string, unknown>>();
+  const row = await env.DB.prepare(`${CASE_SELECT} WHERE tc.id = ? AND tc.deleted_at IS NULL`).bind(caseId).first<Record<string, unknown>>();
   if (!row) fail("not_found", "测试用例不存在");
   await requireProjectAccess(env, String(row.project_id), who, "viewer");
 
@@ -172,7 +172,7 @@ export async function getTestCase(env: Env, who: Who, caseId: string): Promise<R
 }
 
 export async function updateTestCase(req: Request, env: Env, who: Who, caseId: string): Promise<Response> {
-  const existing = await env.DB.prepare("SELECT * FROM test_cases WHERE id = ?").bind(caseId).first<Record<string, any>>();
+  const existing = await env.DB.prepare("SELECT * FROM test_cases WHERE id = ? AND deleted_at IS NULL").bind(caseId).first<Record<string, any>>();
   if (!existing) fail("not_found", "测试用例不存在");
   await requireProjectAccess(env, existing.project_id, who, "member");
 
@@ -215,7 +215,7 @@ export async function updateTestCase(req: Request, env: Env, who: Who, caseId: s
 }
 
 export async function duplicateTestCase(env: Env, who: Who, caseId: string): Promise<Response> {
-  const existing = await env.DB.prepare("SELECT * FROM test_cases WHERE id = ?").bind(caseId).first<Record<string, any>>();
+  const existing = await env.DB.prepare("SELECT * FROM test_cases WHERE id = ? AND deleted_at IS NULL").bind(caseId).first<Record<string, any>>();
   if (!existing) fail("not_found", "测试用例不存在");
   await requireProjectAccess(env, existing.project_id, who, "member");
 
@@ -258,7 +258,7 @@ export async function duplicateTestCase(env: Env, who: Who, caseId: string): Pro
 }
 
 export async function deleteTestCase(env: Env, who: Who, caseId: string): Promise<Response> {
-  const existing = await env.DB.prepare("SELECT project_id, created_by FROM test_cases WHERE id = ?")
+  const existing = await env.DB.prepare("SELECT project_id, created_by FROM test_cases WHERE id = ? AND deleted_at IS NULL")
     .bind(caseId)
     .first<{ project_id: string; created_by: string }>();
   if (!existing) fail("not_found", "测试用例不存在");
@@ -267,12 +267,11 @@ export async function deleteTestCase(env: Env, who: Who, caseId: string): Promis
     fail("forbidden", "仅项目负责人或系统管理员可执行此操作");
   }
 
-  await env.DB.batch([
-    env.DB.prepare("UPDATE work_items SET case_id = NULL WHERE case_id = ?").bind(caseId),
-    env.DB.prepare("DELETE FROM test_runs WHERE case_id = ?").bind(caseId),
-    env.DB.prepare("DELETE FROM test_cases WHERE id = ?").bind(caseId),
-  ]);
-  return json({ ok: true });
+  const t = now();
+  await env.DB.prepare("UPDATE test_cases SET deleted_at = ?, deleted_by = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL")
+    .bind(t, who.user, t, caseId)
+    .run();
+  return json({ ok: true, trashed: true });
 }
 
 // ---------------------------------------------------------------------------
@@ -280,7 +279,7 @@ export async function deleteTestCase(env: Env, who: Who, caseId: string): Promis
 // ---------------------------------------------------------------------------
 
 export async function listSprintTestRuns(env: Env, who: Who, sprintId: string): Promise<Response> {
-  const sprint = await env.DB.prepare("SELECT id, project_id, name, status FROM sprints WHERE id = ?")
+  const sprint = await env.DB.prepare("SELECT id, project_id, name, status FROM sprints WHERE id = ? AND deleted_at IS NULL")
     .bind(sprintId)
     .first<{ id: string; project_id: string; name: string; status: string }>();
   if (!sprint) fail("not_found", "迭代不存在");
@@ -302,7 +301,7 @@ export async function listSprintTestRuns(env: Env, who: Who, sprintId: string): 
          LEFT JOIN project_modules pm ON pm.id = tc.module_id
          LEFT JOIN work_items st ON st.id = tc.story_id AND st.deleted_at IS NULL
          LEFT JOIN users u ON u.id = tr.executed_by
-        WHERE tr.sprint_id = ?
+        WHERE tr.sprint_id = ? AND tc.deleted_at IS NULL
         ORDER BY CASE tr.status WHEN 'failed' THEN 0 WHEN 'blocked' THEN 1 WHEN 'untested' THEN 2 WHEN 'passed' THEN 3 ELSE 4 END,
                  tc.priority ASC, tc.seq ASC`,
     )
@@ -327,7 +326,7 @@ export async function listSprintTestRuns(env: Env, who: Who, sprintId: string): 
 }
 
 export async function syncSprintTestRuns(env: Env, who: Who, sprintId: string): Promise<Response> {
-  const sprint = await env.DB.prepare("SELECT id, project_id FROM sprints WHERE id = ?")
+  const sprint = await env.DB.prepare("SELECT id, project_id FROM sprints WHERE id = ? AND deleted_at IS NULL")
     .bind(sprintId)
     .first<{ id: string; project_id: string }>();
   if (!sprint) fail("not_found", "迭代不存在");
@@ -337,7 +336,7 @@ export async function syncSprintTestRuns(env: Env, who: Who, sprintId: string): 
     `INSERT OR IGNORE INTO test_runs (sprint_id, case_id, status, note)
      SELECT ?, tc.id, 'untested', ''
        FROM test_cases tc
-      WHERE tc.project_id = ?
+      WHERE tc.project_id = ? AND tc.deleted_at IS NULL
         AND tc.story_id IN (
           SELECT ws.item_id
             FROM work_item_sprints ws
@@ -352,7 +351,7 @@ export async function syncSprintTestRuns(env: Env, who: Who, sprintId: string): 
 }
 
 export async function addSprintTestRuns(req: Request, env: Env, who: Who, sprintId: string): Promise<Response> {
-  const sprint = await env.DB.prepare("SELECT id, project_id FROM sprints WHERE id = ?")
+  const sprint = await env.DB.prepare("SELECT id, project_id FROM sprints WHERE id = ? AND deleted_at IS NULL")
     .bind(sprintId)
     .first<{ id: string; project_id: string }>();
   if (!sprint) fail("not_found", "迭代不存在");
@@ -369,7 +368,7 @@ export async function addSprintTestRuns(req: Request, env: Env, who: Who, sprint
 
   const ph = caseIds.map(() => "?").join(", ");
   const validRows = (
-    await env.DB.prepare(`SELECT id FROM test_cases WHERE project_id = ? AND id IN (${ph})`)
+    await env.DB.prepare(`SELECT id FROM test_cases WHERE project_id = ? AND deleted_at IS NULL AND id IN (${ph})`)
       .bind(sprint.project_id, ...caseIds)
       .all<{ id: string }>()
   ).results;
@@ -394,7 +393,7 @@ export async function updateSprintTestRun(
   sprintId: string,
   caseId: string,
 ): Promise<Response> {
-  const sprint = await env.DB.prepare("SELECT id, project_id FROM sprints WHERE id = ?")
+  const sprint = await env.DB.prepare("SELECT id, project_id FROM sprints WHERE id = ? AND deleted_at IS NULL")
     .bind(sprintId)
     .first<{ id: string; project_id: string }>();
   if (!sprint) fail("not_found", "迭代不存在");
@@ -432,7 +431,7 @@ export async function updateSprintTestRun(
 }
 
 export async function removeSprintTestRun(env: Env, who: Who, sprintId: string, caseId: string): Promise<Response> {
-  const sprint = await env.DB.prepare("SELECT id, project_id FROM sprints WHERE id = ?")
+  const sprint = await env.DB.prepare("SELECT id, project_id FROM sprints WHERE id = ? AND deleted_at IS NULL")
     .bind(sprintId)
     .first<{ id: string; project_id: string }>();
   if (!sprint) fail("not_found", "迭代不存在");

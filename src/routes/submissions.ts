@@ -35,7 +35,7 @@ const SUBMISSION_SELECT = `
          ) AS items_json
     FROM test_submissions ts
     JOIN projects p ON p.id = ts.project_id
-    LEFT JOIN sprints s ON s.id = ts.sprint_id
+    LEFT JOIN sprints s ON s.id = ts.sprint_id AND s.deleted_at IS NULL
     JOIN users u1 ON u1.id = ts.submitter_id
     LEFT JOIN users u2 ON u2.id = ts.assignee_id
 `;
@@ -70,7 +70,7 @@ export async function listTestSubmissions(req: Request, env: Env, who: Who, proj
   const status = url.searchParams.get("status");
   const sprintId = url.searchParams.get("sprint_id");
 
-  const where: string[] = ["ts.project_id = ?"];
+  const where: string[] = ["ts.project_id = ?", "ts.deleted_at IS NULL"];
   const args: unknown[] = [projectId];
   if (status && isSubmissionStatus(status)) {
     where.push("ts.status = ?");
@@ -91,7 +91,7 @@ export async function listTestSubmissions(req: Request, env: Env, who: Who, proj
 }
 
 export async function getTestSubmission(env: Env, who: Who, submissionId: string): Promise<Response> {
-  const row = await env.DB.prepare(`${SUBMISSION_SELECT} WHERE ts.id = ?`).bind(submissionId).first<Record<string, any>>();
+  const row = await env.DB.prepare(`${SUBMISSION_SELECT} WHERE ts.id = ? AND ts.deleted_at IS NULL`).bind(submissionId).first<Record<string, any>>();
   if (!row) fail("not_found", "提测单不存在");
   await requireProjectAccess(env, String(row.project_id), who, "viewer");
 
@@ -116,7 +116,7 @@ export async function getTestSubmission(env: Env, who: Who, submissionId: string
               (SELECT COUNT(*) FROM work_items w WHERE w.case_id = tc.id AND w.kind = 'bug' AND w.status != 'closed' AND w.deleted_at IS NULL) AS open_bug_count
          FROM test_cases tc
          LEFT JOIN project_modules pm ON pm.id = tc.module_id
-        WHERE tc.project_id = ? AND tc.story_id IN (${ph})
+        WHERE tc.project_id = ? AND tc.deleted_at IS NULL AND tc.story_id IN (${ph})
         ORDER BY tc.priority ASC, tc.seq ASC`,
     )
       .bind(sub.project_id, ...storyIds)
@@ -184,7 +184,7 @@ export async function createTestSubmission(
 
   const sprintId = body.sprint_id ? body.sprint_id.trim() : null;
   if (sprintId) {
-    const sp = await env.DB.prepare("SELECT id FROM sprints WHERE id = ? AND project_id = ?")
+    const sp = await env.DB.prepare("SELECT id FROM sprints WHERE id = ? AND project_id = ? AND deleted_at IS NULL")
       .bind(sprintId, projectId)
       .first();
     if (!sp) fail("bad_request", "所属迭代不存在或不属于当前项目");
@@ -273,7 +273,7 @@ export async function updateTestSubmission(
   submissionId: string,
   ctx?: ExecutionContext,
 ): Promise<Response> {
-  const existing = await env.DB.prepare(`${SUBMISSION_SELECT} WHERE ts.id = ?`)
+  const existing = await env.DB.prepare(`${SUBMISSION_SELECT} WHERE ts.id = ? AND ts.deleted_at IS NULL`)
     .bind(submissionId)
     .first<Record<string, any>>();
   if (!existing) fail("not_found", "提测单不存在");
@@ -330,7 +330,7 @@ export async function updateTestSubmission(
         `INSERT OR IGNORE INTO test_runs (sprint_id, case_id, status, note)
          SELECT ?, tc.id, 'untested', ''
            FROM test_cases tc
-          WHERE tc.project_id = ? AND tc.story_id IN (${ph})`,
+          WHERE tc.project_id = ? AND tc.deleted_at IS NULL AND tc.story_id IN (${ph})`,
       )
         .bind(existing.sprint_id, existing.project_id, ...storyIds)
         .run();
@@ -368,7 +368,7 @@ export async function updateTestSubmission(
 }
 
 export async function deleteTestSubmission(env: Env, who: Who, submissionId: string): Promise<Response> {
-  const existing = await env.DB.prepare("SELECT project_id, submitter_id FROM test_submissions WHERE id = ?")
+  const existing = await env.DB.prepare("SELECT project_id, submitter_id FROM test_submissions WHERE id = ? AND deleted_at IS NULL")
     .bind(submissionId)
     .first<{ project_id: string; submitter_id: string }>();
   if (!existing) fail("not_found", "提测单不存在");
@@ -377,6 +377,9 @@ export async function deleteTestSubmission(env: Env, who: Who, submissionId: str
     fail("forbidden", "仅项目负责人或系统管理员可执行此操作");
   }
 
-  await env.DB.prepare("DELETE FROM test_submissions WHERE id = ?").bind(submissionId).run();
-  return json({ ok: true });
+  const t = now();
+  await env.DB.prepare("UPDATE test_submissions SET deleted_at = ?, deleted_by = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL")
+    .bind(t, who.user, t, submissionId)
+    .run();
+  return json({ ok: true, trashed: true });
 }

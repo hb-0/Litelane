@@ -10,8 +10,10 @@ interface Props {
   sprints: Sprint[];
   canEdit: boolean;
   canOwner: boolean;
+  trashRetentionDays?: number;
   onRefresh: () => void;
   onOpenBoard: (sprintId: string) => void;
+  onToast?: (msg: string) => void;
 }
 
 export const SprintsView: React.FC<Props> = ({
@@ -20,8 +22,10 @@ export const SprintsView: React.FC<Props> = ({
   sprints,
   canEdit,
   canOwner,
+  trashRetentionDays = 30,
   onRefresh,
   onOpenBoard,
+  onToast,
 }) => {
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState("");
@@ -85,10 +89,14 @@ export const SprintsView: React.FC<Props> = ({
   }
 
   async function deleteSprint(sp: Sprint) {
-    if (!confirm(t(lang, "confirmDelete"))) return;
+    const msg = t(lang, "confirmMoveSprintToTrash")
+      .replace("{name}", sp.name)
+      .replace("{days}", String(trashRetentionDays));
+    if (!confirm(msg)) return;
     setError("");
     try {
       await apiFetch(`/api/sprints/${sp.id}`, { method: "DELETE" });
+      onToast?.(t(lang, "itemTrashedToast"));
       onRefresh();
     } catch (err: any) {
       setError(err?.message ?? "Failed");

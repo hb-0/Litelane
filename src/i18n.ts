@@ -195,6 +195,9 @@ const ERROR_ZH_TO_EN: Record<string, string> = {
     "Project key is reserved by a project in the trash; restore or permanently delete it first",
   "回收站中不存在该项目": "Project not found in trash",
   "回收站中不存在该工作项": "Work item not found in trash",
+  "回收站中不存在该迭代": "Sprint not found in trash",
+  "回收站中不存在该测试用例": "Test case not found in trash",
+  "回收站中不存在该提测单": "Test submission not found in trash",
   "回收站保留天数需为 1-365 的整数": "Trash retention days must be an integer between 1 and 365",
   "仅项目负责人、系统管理员、删除人或创建人可执行此操作":
     "Only project owners, system administrators, the deleter, or the reporter can perform this action",

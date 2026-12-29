@@ -575,6 +575,60 @@ export interface TrashedProject {
   expires_at: number;
 }
 
+export interface TrashedSprint {
+  id: string;
+  project_id: string;
+  project_key: string;
+  project_name: string;
+  name: string;
+  status: SprintStatus;
+  start_date: string | null;
+  end_date: string | null;
+  item_count: number;
+  deleted_at: number;
+  deleted_by: string | null;
+  deleted_by_username: string | null;
+  deleted_by_name: string | null;
+  expires_at: number;
+}
+
+export interface TrashedTestCase {
+  id: string;
+  project_id: string;
+  project_key: string;
+  project_name: string;
+  seq: number;
+  title: string;
+  priority: Priority;
+  created_by: string;
+  created_by_username: string;
+  created_by_name: string;
+  deleted_at: number;
+  deleted_by: string | null;
+  deleted_by_username: string | null;
+  deleted_by_name: string | null;
+  expires_at: number;
+}
+
+export interface TrashedTestSubmission {
+  id: string;
+  project_id: string;
+  project_key: string;
+  project_name: string;
+  seq: number;
+  title: string;
+  status: SubmissionStatus;
+  env_version: string;
+  submitter_id: string;
+  submitter_username: string;
+  submitter_name: string;
+  deleted_at: number;
+  deleted_by: string | null;
+  deleted_by_username: string | null;
+  deleted_by_name: string | null;
+  expires_at: number;
+}
+
 export const STATUSES_BY_KIND: Record<ItemKind, readonly string[]> = {
   story: ["draft", "active", "in_progress", "done", "closed"],
   task: ["todo", "in_progress", "in_review", "done", "closed"],

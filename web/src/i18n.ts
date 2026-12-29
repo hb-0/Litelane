@@ -620,6 +620,43 @@ const DICT = {
     zh: "确定彻底删除项目「{name}」（{key}）吗？所有工作项、迭代、评论与附件将被永久清除，无法恢复！",
     en: "Permanently delete project \"{name}\" ({key}) and all of its data and attachments? This cannot be undone!",
   },
+  confirmMoveSprintToTrash: {
+    zh: "确定将迭代「{name}」移入回收站吗？关联的工作项和测试执行记录会保留，将在 {days} 天后自动彻底删除。",
+    en: "Move sprint \"{name}\" to trash? Linked items and test runs stay intact; auto-purged after {days} days.",
+  },
+  confirmPermanentDeleteSprint: {
+    zh: "确定彻底删除迭代「{name}」吗？它与工作项及测试执行记录的关联将被永久移除，无法恢复！",
+    en: "Permanently delete sprint \"{name}\"? Its links to items and test runs will be removed forever!",
+  },
+  confirmMoveCaseToTrash: {
+    zh: "确定将此测试用例移入回收站吗？将在 {days} 天后自动彻底删除。",
+    en: "Move this test case to trash? It will be permanently deleted after {days} days.",
+  },
+  confirmPermanentDeleteCase: {
+    zh: "确定彻底删除此测试用例吗？相关测试执行记录和缺陷来源关联将被永久清除，无法恢复！",
+    en: "Permanently delete this test case and its test runs? This cannot be undone!",
+  },
+  confirmMoveSubmissionToTrash: {
+    zh: "确定将此提测单移入回收站吗？将在 {days} 天后自动彻底删除。",
+    en: "Move this test submission to trash? It will be permanently deleted after {days} days.",
+  },
+  confirmPermanentDeleteSubmission: {
+    zh: "确定彻底删除此提测单吗？无法恢复！",
+    en: "Permanently delete this test submission? This cannot be undone!",
+  },
+  trashSprintsHint: {
+    zh: "已删除的迭代会在此保留 {days} 天，期间可随时恢复（原工作项关联与测试执行记录一并复原）。",
+    en: "Deleted sprints stay here for {days} days and can be restored with their linked items and test runs.",
+  },
+  trashCasesHint: {
+    zh: "已删除的测试用例会在此保留 {days} 天，期间可随时恢复。",
+    en: "Deleted test cases stay here for {days} days and can be restored anytime.",
+  },
+  trashSubmissionsHint: {
+    zh: "已删除的提测单会在此保留 {days} 天，期间可随时恢复。",
+    en: "Deleted test submissions stay here for {days} days and can be restored anytime.",
+  },
+  testCases: { zh: "测试用例", en: "Test Cases" },
   itemCountLabel: { zh: "工作项", en: "Items" },
   attachmentsCountLabel: { zh: "附件", en: "Files" },
 } as const;

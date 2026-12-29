@@ -2093,5 +2093,86 @@ describe("Trash bin (soft delete, restore, settings & auto-purge)", () => {
     expect(purged.purged_items).toBe(1);
     expect((await api(`/api/projects/${projId}/trash`, { token: adminToken })).json.items).toHaveLength(0);
     expect((await api("/api/admin/storage", { token: adminToken })).json.used_bytes).toBe(usedBefore);
+
+    // Sprints, test cases & test submissions trash + restore + auto-purge
+    const sp = await api(`/api/projects/${projId}/sprints`, {
+      method: "POST",
+      token: devToken,
+      body: { name: "Sprint Trash Test", status: "active" },
+    });
+    const spId = sp.json.sprint.id as string;
+    const task2 = await api(`/api/projects/${projId}/items`, {
+      method: "POST",
+      token: devToken,
+      body: { kind: "task", title: "Task in Sprint", sprint_id: spId },
+    });
+    const task2Id = task2.json.item.id as string;
+
+    // Non-owner cannot delete sprint; owner can move to trash
+    expect((await api(`/api/sprints/${spId}`, { method: "DELETE", token: devToken })).status).toBe(403);
+    expect((await api(`/api/sprints/${spId}`, { method: "DELETE", token: adminToken })).status).toBe(200);
+    expect((await api(`/api/projects/${projId}/sprints`, { token: devToken })).json.sprints).toHaveLength(0);
+    // Task now appears in backlog filter while its sprint is trashed
+    const backlogNow = await api(`/api/projects/${projId}/items?sprint_id=backlog`, { token: devToken });
+    expect(backlogNow.json.items.map((x: any) => x.id)).toContain(task2Id);
+    expect((await api(`/api/trash/sprints?project_id=${projId}`, { token: devToken })).status).toBe(403);
+    expect((await api(`/api/trash/sprints?project_id=${projId}`, { token: adminToken })).json.sprints.map((x: any) => x.id)).toEqual([spId]);
+
+    // Restore sprint -> item sprint association comes back intact
+    expect((await api(`/api/sprints/${spId}/restore`, { method: "POST", token: adminToken })).status).toBe(200);
+    expect((await api(`/api/projects/${projId}/sprints`, { token: devToken })).json.sprints.map((x: any) => x.id)).toEqual([spId]);
+    expect((await api(`/api/items/${task2Id}`, { token: devToken })).json.item.sprint_ids).toEqual([spId]);
+
+    // Test case trash & restore (preserves derived bug source_case link)
+    const tc = await api(`/api/projects/${projId}/test-cases`, {
+      method: "POST",
+      token: devToken,
+      body: { title: "Trash Case" },
+    });
+    const tcId = tc.json.test_case.id as string;
+    const bugFromCase = await api(`/api/projects/${projId}/items`, {
+      method: "POST",
+      token: devToken,
+      body: { kind: "bug", title: "Case Bug", case_id: tcId },
+    });
+    const bugFromCaseId = bugFromCase.json.item.id as string;
+
+    expect((await api(`/api/test-cases/${tcId}`, { method: "DELETE", token: devToken })).status).toBe(200);
+    expect((await api(`/api/test-cases/${tcId}`, { token: devToken })).status).toBe(404);
+    expect((await api(`/api/items/${bugFromCaseId}`, { token: devToken })).json.source_case).toBeNull();
+    expect((await api(`/api/trash/test-cases?project_id=${projId}`, { token: devToken })).json.test_cases.map((x: any) => x.id)).toEqual([tcId]);
+    expect((await api(`/api/trash/test-cases`, { token: qaToken })).json.test_cases).toHaveLength(0);
+
+    expect((await api(`/api/test-cases/${tcId}/restore`, { method: "POST", token: devToken })).status).toBe(200);
+    expect((await api(`/api/items/${bugFromCaseId}`, { token: devToken })).json.source_case.id).toBe(tcId);
+
+    // Test submission trash & restore
+    const sub = await api(`/api/projects/${projId}/test-submissions`, {
+      method: "POST",
+      token: devToken,
+      body: { title: "Trash Sub", item_ids: [task2Id], sprint_id: spId },
+    });
+    const subId = sub.json.submission.id as string;
+    expect((await api(`/api/test-submissions/${subId}`, { method: "DELETE", token: devToken })).status).toBe(200);
+    expect((await api(`/api/test-submissions/${subId}`, { token: devToken })).status).toBe(404);
+    expect((await api(`/api/trash/test-submissions?project_id=${projId}`, { token: devToken })).json.submissions.map((x: any) => x.id)).toEqual([subId]);
+    expect((await api(`/api/test-submissions/${subId}/restore`, { method: "POST", token: devToken })).status).toBe(200);
+    expect((await api(`/api/test-submissions/${subId}`, { token: devToken })).status).toBe(200);
+
+    // Trash all three, backdate past retention, and verify purgeExpiredTrash cleans them up
+    expect((await api(`/api/sprints/${spId}`, { method: "DELETE", token: adminToken })).status).toBe(200);
+    expect((await api(`/api/test-cases/${tcId}`, { method: "DELETE", token: devToken })).status).toBe(200);
+    expect((await api(`/api/test-submissions/${subId}`, { method: "DELETE", token: devToken })).status).toBe(200);
+    await testEnv.DB.batch([
+      testEnv.DB.prepare("UPDATE sprints SET deleted_at = ? WHERE id = ?").bind(oldTs, spId),
+      testEnv.DB.prepare("UPDATE test_cases SET deleted_at = ? WHERE id = ?").bind(oldTs, tcId),
+      testEnv.DB.prepare("UPDATE test_submissions SET deleted_at = ? WHERE id = ?").bind(oldTs, subId),
+    ]);
+    const purged2 = await purgeExpiredTrash(testEnv);
+    expect(purged2.purged_sprints).toBe(1);
+    expect(purged2.purged_test_cases).toBe(1);
+    expect(purged2.purged_submissions).toBe(1);
+    expect((await api(`/api/items/${task2Id}`, { token: devToken })).json.item.sprint_ids).toEqual([]);
+    expect((await api(`/api/items/${bugFromCaseId}`, { token: devToken })).json.item.case_id).toBeNull();
   });
 });

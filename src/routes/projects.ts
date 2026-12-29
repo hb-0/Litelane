@@ -64,7 +64,7 @@ export async function listProjects(env: Env, who: Who): Promise<Response> {
               (SELECT COUNT(*) FROM work_items w WHERE w.project_id = p.id AND w.deleted_at IS NULL AND w.kind = 'story' AND w.status NOT IN ('done', 'closed')) AS open_stories,
               (SELECT COUNT(*) FROM work_items w WHERE w.project_id = p.id AND w.deleted_at IS NULL AND w.kind = 'task' AND w.status NOT IN ('done', 'closed')) AS open_tasks,
               (SELECT COUNT(*) FROM work_items w WHERE w.project_id = p.id AND w.deleted_at IS NULL AND w.kind = 'bug' AND w.status NOT IN ('done', 'closed')) AS open_bugs,
-              (SELECT s.name FROM sprints s WHERE s.project_id = p.id AND s.status = 'active' ORDER BY s.created_at DESC LIMIT 1) AS active_sprint_name
+              (SELECT s.name FROM sprints s WHERE s.project_id = p.id AND s.status = 'active' AND s.deleted_at IS NULL ORDER BY s.created_at DESC LIMIT 1) AS active_sprint_name
          FROM projects p
          LEFT JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = ?
         WHERE p.deleted_at IS NULL
@@ -75,7 +75,7 @@ export async function listProjects(env: Env, who: Who): Promise<Response> {
               (SELECT COUNT(*) FROM work_items w WHERE w.project_id = p.id AND w.deleted_at IS NULL AND w.kind = 'story' AND w.status NOT IN ('done', 'closed')) AS open_stories,
               (SELECT COUNT(*) FROM work_items w WHERE w.project_id = p.id AND w.deleted_at IS NULL AND w.kind = 'task' AND w.status NOT IN ('done', 'closed')) AS open_tasks,
               (SELECT COUNT(*) FROM work_items w WHERE w.project_id = p.id AND w.deleted_at IS NULL AND w.kind = 'bug' AND w.status NOT IN ('done', 'closed')) AS open_bugs,
-              (SELECT s.name FROM sprints s WHERE s.project_id = p.id AND s.status = 'active' ORDER BY s.created_at DESC LIMIT 1) AS active_sprint_name
+              (SELECT s.name FROM sprints s WHERE s.project_id = p.id AND s.status = 'active' AND s.deleted_at IS NULL ORDER BY s.created_at DESC LIMIT 1) AS active_sprint_name
          FROM projects p
          JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = ?
         WHERE p.deleted_at IS NULL

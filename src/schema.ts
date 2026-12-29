@@ -1,7 +1,7 @@
 // Idempotent D1 schema bootstrap executed once per isolate on first request.
 // Keeps self-hosted `cloudflare/workerd` containers and Wrangler deploys that skip
 // `wrangler d1 migrations apply` working out of the box.
-// Keep statements in sync with `migrations/0001_*.sql` through `migrations/0013_*.sql`.
+// Keep statements in sync with `migrations/0001_*.sql` through `migrations/0014_*.sql`.
 
 const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS users (
@@ -59,7 +59,9 @@ const SCHEMA_STATEMENTS = [
     start_date TEXT,
     end_date TEXT,
     created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    deleted_by TEXT REFERENCES users(id) ON DELETE SET NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_sprints_project ON sprints(project_id, status, created_at)`,
   `CREATE TABLE IF NOT EXISTS project_modules (
@@ -221,6 +223,8 @@ const SCHEMA_STATEMENTS = [
     updated_by TEXT NOT NULL REFERENCES users(id),
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    deleted_by TEXT REFERENCES users(id) ON DELETE SET NULL,
     UNIQUE (project_id, seq)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_cases_project_module ON test_cases(project_id, module_id, priority)`,
@@ -249,6 +253,8 @@ const SCHEMA_STATEMENTS = [
     reject_reason TEXT NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    deleted_by TEXT REFERENCES users(id) ON DELETE SET NULL,
     UNIQUE (project_id, seq)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_submissions_project ON test_submissions(project_id, status, created_at DESC)`,
@@ -295,7 +301,7 @@ const SCHEMA_STATEMENTS = [
 ];
 
 async function ensureTrashColumns(db: D1Database): Promise<void> {
-  for (const table of ["projects", "work_items"] as const) {
+  for (const table of ["projects", "work_items", "sprints", "test_cases", "test_submissions"] as const) {
     const info = await db.prepare(`PRAGMA table_info(${table})`).all<{ name: string }>();
     const cols = new Set(info.results.map((r) => r.name));
     if (!cols.has("deleted_at")) {
@@ -309,6 +315,12 @@ async function ensureTrashColumns(db: D1Database): Promise<void> {
     db.prepare("CREATE INDEX IF NOT EXISTS idx_projects_deleted_at ON projects(deleted_at)"),
     db.prepare("CREATE INDEX IF NOT EXISTS idx_items_project_deleted ON work_items(project_id, deleted_at, updated_at)"),
     db.prepare("CREATE INDEX IF NOT EXISTS idx_items_deleted_at ON work_items(deleted_at)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_sprints_project_deleted ON sprints(project_id, deleted_at, status, created_at)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_sprints_deleted_at ON sprints(deleted_at)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_cases_project_deleted ON test_cases(project_id, deleted_at, module_id, priority)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_cases_deleted_at ON test_cases(deleted_at)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_submissions_project_deleted ON test_submissions(project_id, deleted_at, status, created_at DESC)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_submissions_deleted_at ON test_submissions(deleted_at)"),
   ]);
 }
 

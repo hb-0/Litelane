@@ -86,7 +86,7 @@ const ITEM_SELECT = `
            (SELECT json_group_array(json_object('id', s.id, 'name', s.name, 'status', s.status, 'created_at', s.created_at))
               FROM work_item_sprints ws
               JOIN sprints s ON s.id = ws.sprint_id
-             WHERE ws.item_id = ${EFFECTIVE_SPRINT_OWNER}),
+             WHERE ws.item_id = ${EFFECTIVE_SPRINT_OWNER} AND s.deleted_at IS NULL),
            '[]'
          ) AS sprints_json,
          COALESCE(
@@ -182,7 +182,7 @@ async function verifyProjectModule(env: Env, projectId: string, moduleId: string
 }
 
 async function verifyProjectCase(env: Env, projectId: string, caseId: string): Promise<void> {
-  const row = await env.DB.prepare("SELECT id FROM test_cases WHERE id = ? AND project_id = ?")
+  const row = await env.DB.prepare("SELECT id FROM test_cases WHERE id = ? AND project_id = ? AND deleted_at IS NULL")
     .bind(caseId, projectId)
     .first<{ id: string }>();
   if (!row) {
@@ -233,7 +233,7 @@ async function verifyProjectSprints(env: Env, projectId: string, sprintIds: stri
   if (sprintIds.length === 0) return;
   const placeholders = sprintIds.map(() => "?").join(", ");
   const res = await env.DB.prepare(
-    `SELECT id FROM sprints WHERE project_id = ? AND id IN (${placeholders})`,
+    `SELECT id FROM sprints WHERE project_id = ? AND deleted_at IS NULL AND id IN (${placeholders})`,
   )
     .bind(projectId, ...sprintIds)
     .all<{ id: string }>();
@@ -450,9 +450,9 @@ function buildProjectItemsFilter(url: URL, projectId: string): { whereSql: strin
   }
   if (sprintId) {
     if (sprintId === "backlog") {
-      where.push(`NOT EXISTS (SELECT 1 FROM work_item_sprints ws WHERE ws.item_id = ${EFFECTIVE_SPRINT_OWNER})`);
+      where.push(`NOT EXISTS (SELECT 1 FROM work_item_sprints ws JOIN sprints s ON s.id = ws.sprint_id WHERE ws.item_id = ${EFFECTIVE_SPRINT_OWNER} AND s.deleted_at IS NULL)`);
     } else {
-      where.push(`EXISTS (SELECT 1 FROM work_item_sprints ws WHERE ws.item_id = ${EFFECTIVE_SPRINT_OWNER} AND ws.sprint_id = ?)`);
+      where.push(`EXISTS (SELECT 1 FROM work_item_sprints ws JOIN sprints s ON s.id = ws.sprint_id WHERE ws.item_id = ${EFFECTIVE_SPRINT_OWNER} AND ws.sprint_id = ? AND s.deleted_at IS NULL)`);
       args.push(sprintId);
     }
   }
@@ -636,9 +636,9 @@ export async function getBugStats(req: Request, env: Env, who: Who, projectId: s
   const args: unknown[] = [projectId];
   if (sprintId) {
     if (sprintId === "backlog") {
-      where.push("NOT EXISTS (SELECT 1 FROM work_item_sprints ws WHERE ws.item_id = w.parent_id)");
+      where.push("NOT EXISTS (SELECT 1 FROM work_item_sprints ws JOIN sprints s ON s.id = ws.sprint_id WHERE ws.item_id = w.parent_id AND s.deleted_at IS NULL)");
     } else {
-      where.push("EXISTS (SELECT 1 FROM work_item_sprints ws WHERE ws.item_id = w.parent_id AND ws.sprint_id = ?)");
+      where.push("EXISTS (SELECT 1 FROM work_item_sprints ws JOIN sprints s ON s.id = ws.sprint_id WHERE ws.item_id = w.parent_id AND ws.sprint_id = ? AND s.deleted_at IS NULL)");
       args.push(sprintId);
     }
   }
@@ -1070,18 +1070,18 @@ export async function getWorkItem(env: Env, who: Who, itemId: string): Promise<R
       .bind(itemId)
       .all(),
     item.case_id
-      ? env.DB.prepare("SELECT id, seq, title, priority FROM test_cases WHERE id = ?").bind(item.case_id).first()
+      ? env.DB.prepare("SELECT id, seq, title, priority FROM test_cases WHERE id = ? AND deleted_at IS NULL").bind(item.case_id).first()
       : Promise.resolve(null),
     item.kind === "story"
       ? env.DB.prepare(
           `SELECT tc.id, tc.seq, tc.title, tc.priority,
                   (SELECT tr.status FROM test_runs tr JOIN sprints s ON s.id = tr.sprint_id
-                    WHERE tr.case_id = tc.id
+                    WHERE tr.case_id = tc.id AND s.deleted_at IS NULL
                     ORDER BY CASE s.status WHEN 'active' THEN 0 WHEN 'planned' THEN 1 ELSE 2 END, COALESCE(tr.executed_at, 0) DESC
                     LIMIT 1) AS latest_run_status,
                   (SELECT COUNT(*) FROM work_items w WHERE w.case_id = tc.id AND w.kind = 'bug' AND w.status != 'closed' AND w.deleted_at IS NULL) AS open_bug_count
              FROM test_cases tc
-            WHERE tc.story_id = ?
+            WHERE tc.story_id = ? AND tc.deleted_at IS NULL
             ORDER BY tc.priority ASC, tc.seq ASC`,
         )
           .bind(itemId)

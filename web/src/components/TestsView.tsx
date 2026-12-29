@@ -34,6 +34,7 @@ interface Props {
   canEdit: boolean;
   canOwner: boolean;
   meId: string;
+  trashRetentionDays?: number;
   onFileBug: (prefill: BugPrefillFromCase) => void;
   onOpenItem: (id: string) => void;
   onToast: (msg: string) => void;
@@ -58,6 +59,7 @@ export const TestsView: React.FC<Props> = ({
   canEdit,
   canOwner,
   meId,
+  trashRetentionDays = 30,
   onFileBug,
   onOpenItem,
   onToast,
@@ -215,10 +217,12 @@ export const TestsView: React.FC<Props> = ({
   }
 
   async function handleDeleteCase(tc: TestCase) {
-    if (!confirm(t(lang, "confirmDelete"))) return;
+    const msg = t(lang, "confirmMoveCaseToTrash").replace("{days}", String(trashRetentionDays));
+    if (!confirm(msg)) return;
     onError("");
     try {
       await apiFetch(`/api/test-cases/${tc.id}`, { method: "DELETE" });
+      onToast(t(lang, "itemTrashedToast"));
       await loadCases();
       if (subTab === "runs" && selectedSprintId) await loadRuns(selectedSprintId);
     } catch (err: any) {
@@ -365,6 +369,7 @@ export const TestsView: React.FC<Props> = ({
           canEdit={canEdit}
           canOwner={canOwner}
           meId={meId}
+          trashRetentionDays={trashRetentionDays}
           refreshKey={refreshKey}
           onOpenItem={onOpenItem}
           onFileBug={onFileBug}

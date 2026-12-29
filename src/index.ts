@@ -111,10 +111,19 @@ import {
   listProjectTrash,
   listTrashedItems,
   listTrashedProjects,
+  listTrashedSprints,
+  listTrashedTestCases,
+  listTrashedTestSubmissions,
   permanentlyDeleteProject,
+  permanentlyDeleteSprint,
+  permanentlyDeleteTestCase,
+  permanentlyDeleteTestSubmission,
   permanentlyDeleteWorkItem,
   purgeExpiredTrash,
   restoreProject,
+  restoreSprint,
+  restoreTestCase,
+  restoreTestSubmission,
   restoreWorkItem,
   updateTrashSettings,
 } from "./routes/trash";
@@ -187,6 +196,9 @@ async function routeApi(req: Request, env: Env, url: URL, ctx?: ExecutionContext
   if (m === "PATCH" && p === "/api/admin/trash/settings") return updateTrashSettings(req, env, who);
   if (m === "GET" && p === "/api/trash/items") return listTrashedItems(req, env, who);
   if (m === "GET" && p === "/api/trash/projects") return listTrashedProjects(env, who);
+  if (m === "GET" && p === "/api/trash/sprints") return listTrashedSprints(req, env, who);
+  if (m === "GET" && p === "/api/trash/test-cases") return listTrashedTestCases(req, env, who);
+  if (m === "GET" && p === "/api/trash/test-submissions") return listTrashedTestSubmissions(req, env, who);
 
   // Users
   if (m === "GET" && p === "/api/users") return listUsers(env, who);
@@ -234,6 +246,10 @@ async function routeApi(req: Request, env: Env, url: URL, ctx?: ExecutionContext
     if (m === "GET") return listSprints(env, who, match[1]);
     if (m === "POST") return createSprint(req, env, who, match[1]);
   }
+  match = p.match(/^\/api\/sprints\/([^/]+)\/restore$/);
+  if (match && m === "POST") return restoreSprint(env, who, match[1]);
+  match = p.match(/^\/api\/sprints\/([^/]+)\/permanent$/);
+  if (match && m === "DELETE") return permanentlyDeleteSprint(env, who, match[1]);
   match = p.match(/^\/api\/sprints\/([^/]+)\/burndown$/);
   if (match && m === "GET") return getSprintBurndown(env, who, match[1]);
   match = p.match(/^\/api\/sprints\/([^/]+)$/);
@@ -293,6 +309,10 @@ async function routeApi(req: Request, env: Env, url: URL, ctx?: ExecutionContext
     if (m === "GET") return listTestSubmissions(req, env, who, match[1]);
     if (m === "POST") return createTestSubmission(req, env, who, match[1], ctx);
   }
+  match = p.match(/^\/api\/test-submissions\/([^/]+)\/restore$/);
+  if (match && m === "POST") return restoreTestSubmission(env, who, match[1]);
+  match = p.match(/^\/api\/test-submissions\/([^/]+)\/permanent$/);
+  if (match && m === "DELETE") return permanentlyDeleteTestSubmission(env, who, match[1]);
   match = p.match(/^\/api\/test-submissions\/([^/]+)$/);
   if (match) {
     if (m === "GET") return getTestSubmission(env, who, match[1]);
@@ -306,6 +326,10 @@ async function routeApi(req: Request, env: Env, url: URL, ctx?: ExecutionContext
     if (m === "GET") return listTestCases(req, env, who, match[1]);
     if (m === "POST") return createTestCase(req, env, who, match[1]);
   }
+  match = p.match(/^\/api\/test-cases\/([^/]+)\/restore$/);
+  if (match && m === "POST") return restoreTestCase(env, who, match[1]);
+  match = p.match(/^\/api\/test-cases\/([^/]+)\/permanent$/);
+  if (match && m === "DELETE") return permanentlyDeleteTestCase(env, who, match[1]);
   match = p.match(/^\/api\/test-cases\/([^/]+)\/duplicate$/);
   if (match && m === "POST") return duplicateTestCase(env, who, match[1]);
   match = p.match(/^\/api\/test-cases\/([^/]+)$/);
