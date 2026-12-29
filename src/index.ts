@@ -141,9 +141,36 @@ function corsHeaders(env: Env, req: Request): Record<string, string> {
     "Access-Control-Allow-Credentials": "true",
     "Access-Control-Allow-Methods": "GET,POST,PATCH,DELETE,OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type,Authorization,MCP-Protocol-Version,Mcp-Session-Id",
-    "Access-Control-Expose-Headers": "Mcp-Session-Id",
+    "Access-Control-Expose-Headers": "Mcp-Session-Id, Server-Timing",
     Vary: "Origin",
   };
+}
+
+function fmtDur(ms: number): string {
+  return ms.toFixed(1);
+}
+
+function isSchemaMissingError(e: unknown): boolean {
+  const msg = String((e as any)?.message ?? e ?? "");
+  return /no such table|no such column/i.test(msg);
+}
+
+function needsStorageInit(path: string): boolean {
+  return (
+    path === "/api/status" ||
+    path === "/api/auth/me" ||
+    path === "/api/mcp" ||
+    path.startsWith("/api/admin/storage") ||
+    path.startsWith("/api/attachments/") ||
+    path.endsWith("/permanent") ||
+    /^\/api\/projects\/[^/]+\/attachments$/.test(path)
+  );
+}
+
+function withTiming(resp: Response, serverTiming: string): Response {
+  const next = new Response(resp.body, resp);
+  next.headers.set("Server-Timing", serverTiming);
+  return next;
 }
 
 function withCors(resp: Response, headers: Record<string, string>): Response {
@@ -154,7 +181,13 @@ function withCors(resp: Response, headers: Record<string, string>): Response {
   return next;
 }
 
-async function routeApi(req: Request, env: Env, url: URL, ctx?: ExecutionContext): Promise<Response> {
+async function routeApi(
+  req: Request,
+  env: Env,
+  url: URL,
+  ctx: ExecutionContext | undefined,
+  timings: { authMs: number },
+): Promise<Response> {
   const m = req.method;
   const p = url.pathname;
 
@@ -165,7 +198,9 @@ async function routeApi(req: Request, env: Env, url: URL, ctx?: ExecutionContext
   if (m === "POST" && p === "/api/auth/login") return loginUser(req, env);
 
   // Authenticated endpoints
-  const who = await authenticate(req, env);
+  const tAuth = performance.now();
+  const who = await authenticate(req, env, ctx);
+  timings.authMs = performance.now() - tAuth;
 
   // MCP Streamable HTTP endpoint (stateless JSON-RPC 2.0)
   if (p === "/api/mcp") return handleMcpRequest(req, env, who, ctx);
@@ -390,11 +425,42 @@ export default {
     }
 
     const lang = detectRequestLang(req);
-    try {
-      await ensureSchema(env.DB);
+    const reqStart = performance.now();
+    let schemaMs = 0;
+    let storageMs = 0;
+    const timings = { authMs: 0 };
+
+    const initStorageIfNeeded = async () => {
+      if (!needsStorageInit(url.pathname)) return;
+      const ts = performance.now();
       await applyActiveStorage(env);
-      const resp = await routeApi(req, env, url, ctx);
-      return withCors(resp, cors);
+      storageMs = performance.now() - ts;
+    };
+
+    const runOnce = async (): Promise<Response> => {
+      await initStorageIfNeeded();
+      return routeApi(req, env, url, ctx, timings);
+    };
+
+    try {
+      let resp: Response;
+      try {
+        resp = await runOnce();
+      } catch (e) {
+        if (!isSchemaMissingError(e)) throw e;
+        const tSchema = performance.now();
+        await ensureSchema(env.DB);
+        schemaMs = performance.now() - tSchema;
+        resp = await runOnce();
+      }
+      const totalMs = performance.now() - reqStart;
+      const serverTiming = [
+        `schema;dur=${fmtDur(schemaMs)}${schemaMs === 0 ? ';desc="skipped"' : ""}`,
+        `storage;dur=${fmtDur(storageMs)}${storageMs === 0 ? ';desc="skipped"' : ""}`,
+        `auth;dur=${fmtDur(timings.authMs)}`,
+        `total;dur=${fmtDur(totalMs)}`,
+      ].join(", ");
+      return withCors(withTiming(resp, serverTiming), cors);
     } catch (e) {
       if (e instanceof ApiError) {
         return withCors(errorResponse(e, lang), cors);

@@ -9,8 +9,45 @@ import { getTrashRetentionDays } from "./routes/trash";
 export const SESSION_COOKIE = "litelane_session";
 const SESSION_TTL_MS = 30 * 24 * 3_600_000; // 30 days
 const LAST_SEEN_STEP_MS = 3_600_000;
+const SESSION_CACHE_TTL_MS = 60_000;
+const SESSION_CACHE_MAX = 512;
 const DUMMY_HASH =
   "pbkdf2$100000$00000000000000000000000000000000$0000000000000000000000000000000000000000000000000000000000000000";
+
+interface CachedAuthEntry {
+  who: Who;
+  lastSeen: number;
+  expiresAt: number | null;
+  until: number;
+}
+const authCache = new Map<string, CachedAuthEntry>();
+
+export function invalidateAuthCacheByHash(tokenHash?: string | null): void {
+  if (!tokenHash) return;
+  authCache.delete(tokenHash);
+}
+
+export function invalidateUserAuthCache(userId: string): void {
+  for (const [k, v] of authCache) {
+    if (v.who.user === userId) authCache.delete(k);
+  }
+}
+
+export function invalidateApiTokenCacheById(tokenId: string): void {
+  for (const [k, v] of authCache) {
+    if (v.who.via === "token" && v.who.session === tokenId) authCache.delete(k);
+  }
+}
+
+function setAuthCache(hash: string, who: Who, lastSeen: number, expiresAt: number | null): void {
+  if (authCache.size >= SESSION_CACHE_MAX) authCache.clear();
+  authCache.set(hash, {
+    who,
+    lastSeen,
+    expiresAt,
+    until: now() + SESSION_CACHE_TTL_MS,
+  });
+}
 
 export type SystemRole = "admin" | "project_admin" | "member";
 export const SYSTEM_ROLES: readonly SystemRole[] = ["admin", "project_admin", "member"];
@@ -240,7 +277,7 @@ export async function loginUser(req: Request, env: Env): Promise<Response> {
   return json({ user: toPublic(row), token }, 200, { "Set-Cookie": sessionCookieHeader(req, token) });
 }
 
-export async function authenticate(req: Request, env: Env): Promise<Who> {
+export async function authenticate(req: Request, env: Env, ctx?: ExecutionContext): Promise<Who> {
   const auth = req.headers.get("Authorization");
   let token: string | null = null;
   if (auth?.startsWith("Bearer ")) {
@@ -252,8 +289,24 @@ export async function authenticate(req: Request, env: Env): Promise<Who> {
 
   const hash = await sha256hex(token);
   const t = now();
+  const isApiToken = token.startsWith(API_TOKEN_PREFIX);
 
-  if (token.startsWith(API_TOKEN_PREFIX)) {
+  const cached = authCache.get(hash);
+  if (cached && cached.until > t && (cached.expiresAt === null || cached.expiresAt >= t)) {
+    if (t - cached.lastSeen > LAST_SEEN_STEP_MS) {
+      cached.lastSeen = t;
+      const updatePromise = isApiToken
+        ? env.DB.prepare("UPDATE api_tokens SET last_used_at = ? WHERE id = ?").bind(t, cached.who.session).run()
+        : env.DB.prepare("UPDATE sessions SET last_seen = ?, expires_at = ? WHERE token_hash = ?")
+            .bind(t, t + SESSION_TTL_MS, hash)
+            .run();
+      if (ctx) ctx.waitUntil(updatePromise.catch(() => {}));
+      else await updatePromise.catch(() => {});
+    }
+    return cached.who;
+  }
+
+  if (isApiToken) {
     const row = await env.DB.prepare(
       `SELECT t.id, t.expires_at, t.revoked_at, t.last_used_at,
               u.id AS user_id, u.username, u.display_name, u.role, u.disabled_at
@@ -280,10 +333,14 @@ export async function authenticate(req: Request, env: Env): Promise<Who> {
     if (row.disabled_at) {
       fail("forbidden", "账号已被禁用");
     }
+    let lastUsed = row.last_used_at ?? 0;
     if (row.last_used_at === null || t - row.last_used_at > LAST_SEEN_STEP_MS) {
-      await env.DB.prepare("UPDATE api_tokens SET last_used_at = ? WHERE id = ?").bind(t, row.id).run();
+      lastUsed = t;
+      const upd = env.DB.prepare("UPDATE api_tokens SET last_used_at = ? WHERE id = ?").bind(t, row.id).run();
+      if (ctx) ctx.waitUntil(upd.catch(() => {}));
+      else await upd;
     }
-    return {
+    const who: Who = {
       user: row.user_id,
       username: row.username,
       display_name: row.display_name,
@@ -291,6 +348,8 @@ export async function authenticate(req: Request, env: Env): Promise<Who> {
       session: row.id,
       via: "token",
     };
+    setAuthCache(hash, who, lastUsed, row.expires_at);
+    return who;
   }
 
   const row = await env.DB.prepare(
@@ -320,13 +379,17 @@ export async function authenticate(req: Request, env: Env): Promise<Who> {
     fail("forbidden", "账号已被禁用");
   }
 
+  let lastSeen = row.last_seen;
   if (t - row.last_seen > LAST_SEEN_STEP_MS) {
-    await env.DB.prepare("UPDATE sessions SET last_seen = ?, expires_at = ? WHERE token_hash = ?")
+    lastSeen = t;
+    const upd = env.DB.prepare("UPDATE sessions SET last_seen = ?, expires_at = ? WHERE token_hash = ?")
       .bind(t, t + SESSION_TTL_MS, hash)
       .run();
+    if (ctx) ctx.waitUntil(upd.catch(() => {}));
+    else await upd;
   }
 
-  return {
+  const who: Who = {
     user: row.user_id,
     username: row.username,
     display_name: row.display_name,
@@ -334,10 +397,13 @@ export async function authenticate(req: Request, env: Env): Promise<Who> {
     session: row.token_hash,
     via: "session",
   };
+  setAuthCache(hash, who, lastSeen, row.expires_at);
+  return who;
 }
 
 export async function logoutUser(req: Request, env: Env, who: Who): Promise<Response> {
   if (who.via !== "token") {
+    invalidateAuthCacheByHash(who.session);
     await env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE token_hash = ?").bind(now(), who.session).run();
   }
   return json({ ok: true }, 200, { "Set-Cookie": clearCookieHeader(req) });
@@ -431,6 +497,7 @@ export async function revokeApiToken(env: Env, who: Who, tokenId: string): Promi
   await env.DB.prepare("UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND user_id = ?")
     .bind(now(), tokenId, who.user)
     .run();
+  invalidateApiTokenCacheById(tokenId);
   return json({ ok: true });
 }
 
@@ -475,6 +542,7 @@ export async function updateMe(req: Request, env: Env, who: Who): Promise<Respon
   )
     .bind(displayName, email, phone, imUserId, now(), who.user)
     .run();
+  invalidateUserAuthCache(who.user);
 
   return json({
     user: {
@@ -509,6 +577,7 @@ export async function changePassword(req: Request, env: Env, who: Who): Promise<
       who.session,
     ),
   ]);
+  invalidateUserAuthCache(who.user);
   return json({ ok: true });
 }
 
@@ -649,6 +718,7 @@ export async function updateUserByAdmin(req: Request, env: Env, who: Who, userId
   }
 
   await env.DB.batch(stmts);
+  invalidateUserAuthCache(userId);
   return json({
     user: {
       id: existing.id,

@@ -10,32 +10,96 @@ export class ApiClientError extends Error {
   }
 }
 
-export async function apiFetch<T>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
+const SWR_CACHE_MAX = 60;
+const SWR_CACHE_TTL_MS = 5 * 60_000;
+const swrCache = new Map<string, { data: unknown; ts: number }>();
+const inflightGets = new Map<string, Promise<unknown>>();
+
+export function getCachedApi<T>(path: string): T | null {
+  const entry = swrCache.get(path);
+  if (!entry) return null;
+  if (Date.now() - entry.ts > SWR_CACHE_TTL_MS) {
+    swrCache.delete(path);
+    return null;
+  }
+  return entry.data as T;
+}
+
+export function setCachedApi<T>(path: string, data: T): void {
+  if (swrCache.has(path)) swrCache.delete(path);
+  else if (swrCache.size >= SWR_CACHE_MAX) {
+    const oldest = swrCache.keys().next().value;
+    if (oldest !== undefined) swrCache.delete(oldest);
+  }
+  swrCache.set(path, { data, ts: Date.now() });
+}
+
+export function invalidateApiCache(prefix?: string): void {
+  if (!prefix) {
+    swrCache.clear();
+    return;
+  }
+  for (const k of swrCache.keys()) {
+    if (k.startsWith(prefix)) swrCache.delete(k);
+  }
+}
+
+export async function apiFetch<T>(
+  path: string,
+  opts: { method?: string; body?: unknown; signal?: AbortSignal; cache?: boolean } = {},
+): Promise<T> {
+  const method = (opts.method ?? "GET").toUpperCase();
   const headers: Record<string, string> = {};
   let body: BodyInit | undefined;
   if (opts.body !== undefined) {
     headers["Content-Type"] = "application/json";
     body = JSON.stringify(opts.body);
   }
-  const resp = await fetch(path, {
-    method: opts.method ?? "GET",
-    headers,
-    body,
-    credentials: "same-origin",
-  });
-  const text = await resp.text();
-  let data: any = null;
-  try {
-    data = text ? JSON.parse(text) : null;
-  } catch {}
-  if (!resp.ok) {
-    throw new ApiClientError(
-      resp.status,
-      data?.error?.code ?? "error",
-      data?.error?.message ?? `HTTP ${resp.status}`,
-    );
+
+  // Deduplicate identical concurrent GET requests when no custom AbortSignal is passed.
+  if (method === "GET" && !opts.signal) {
+    const existing = inflightGets.get(path);
+    if (existing) return existing as Promise<T>;
   }
-  return data as T;
+
+  const run = (async (): Promise<T> => {
+    const resp = await fetch(path, {
+      method,
+      headers,
+      body,
+      credentials: "same-origin",
+      signal: opts.signal,
+    });
+    const text = await resp.text();
+    let data: any = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {}
+    if (!resp.ok) {
+      throw new ApiClientError(
+        resp.status,
+        data?.error?.code ?? "error",
+        data?.error?.message ?? `HTTP ${resp.status}`,
+      );
+    }
+    if (method === "GET" && opts.cache) {
+      setCachedApi(path, data);
+    } else if (method !== "GET") {
+      // Any mutation clears stale cached GET views so subsequent switches revalidate fresh data.
+      invalidateApiCache();
+    }
+    return data as T;
+  })();
+
+  if (method === "GET" && !opts.signal) {
+    inflightGets.set(path, run);
+    try {
+      return await run;
+    } finally {
+      if (inflightGets.get(path) === run) inflightGets.delete(path);
+    }
+  }
+  return run;
 }
 
 export async function uploadAttachmentFile(

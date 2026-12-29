@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { apiFetch, formatTime } from "./api";
+import { apiFetch, formatTime, getCachedApi, invalidateApiCache } from "./api";
 import { AdminStorageView } from "./components/AdminStorageView";
 import { AdminUsersView } from "./components/AdminUsersView";
 import { ApiTokensPanel } from "./components/ApiTokensPanel";
@@ -199,19 +199,17 @@ export const App: React.FC = () => {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  // Boot: check system status & current session
+  // Boot: parallelize system status & session lookup to cut initial RTT in half
   useEffect(() => {
     async function boot() {
       try {
-        const st = await apiFetch<SystemStatus>("/api/status");
+        const [st, meRes] = await Promise.all([
+          apiFetch<SystemStatus>("/api/status"),
+          apiFetch<{ user: User }>("/api/auth/me").catch(() => null),
+        ]);
         setStatus(st);
         if (!st.initialized) setAuthMode("register");
-        try {
-          const meRes = await apiFetch<{ user: User }>("/api/auth/me");
-          setMe(meRes.user);
-        } catch {
-          setMe(null);
-        }
+        setMe(meRes?.user ?? null);
       } catch (err: any) {
         setAuthError(err?.message ?? "Failed to connect");
       } finally {
@@ -277,29 +275,49 @@ export const App: React.FC = () => {
     [statusFilter, priorityFilter, sprintFilter, moduleFilter, labelFilter, assigneeFilter, reporterFilter, searchQ],
   );
 
+  const itemsAbortRef = React.useRef<AbortController | null>(null);
+
   const loadProjectItems = useCallback(
     async (projectId: string, currentTab: ProjectTab, options?: { silent?: boolean }) => {
       if (currentTab === "sprints" || currentTab === "tests") {
+        itemsAbortRef.current?.abort();
+        itemsAbortRef.current = null;
         itemsReqIdRef.current += 1;
         setItemsLoading(false);
         return;
       }
+      itemsAbortRef.current?.abort();
+      const ac = new AbortController();
+      itemsAbortRef.current = ac;
       const reqId = ++itemsReqIdRef.current;
-      if (!options?.silent) setItemsLoading(true);
+
       const params = buildListParams(currentTab);
       params.set("limit", "200");
+      const url = `/api/projects/${projectId}/items?${params.toString()}`;
+
+      // SWR: render cached items immediately on tab/filter switch while revalidating silently
+      const cached = !options?.silent ? getCachedApi<{ items: WorkItem[] }>(url) : null;
+      if (cached) {
+        setItems(cached.items);
+        setSelectedIds([]);
+        setLastClickedIdx(null);
+        setItemsLoading(false);
+      } else if (!options?.silent) {
+        setItemsLoading(true);
+      }
 
       try {
-        const res = await apiFetch<{ items: WorkItem[] }>(`/api/projects/${projectId}/items?${params.toString()}`);
+        const res = await apiFetch<{ items: WorkItem[] }>(url, { signal: ac.signal, cache: true });
         if (reqId !== itemsReqIdRef.current) return;
         setItems(res.items);
         setSelectedIds([]);
         setLastClickedIdx(null);
-      } catch (err) {
-        if (reqId !== itemsReqIdRef.current) return;
+      } catch (err: any) {
+        if (err?.name === "AbortError" || reqId !== itemsReqIdRef.current) return;
         throw err;
       } finally {
         if (reqId === itemsReqIdRef.current) {
+          if (itemsAbortRef.current === ac) itemsAbortRef.current = null;
           setItemsLoading(false);
         }
       }
@@ -515,7 +533,12 @@ export const App: React.FC = () => {
   }
 
   async function handleLogout() {
+    itemsAbortRef.current?.abort();
+    itemsAbortRef.current = null;
+    itemsReqIdRef.current += 1;
+    invalidateApiCache();
     await apiFetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+    invalidateApiCache();
     setMe(null);
     setPage({ type: "dashboard" });
     setActiveItemId(null);
