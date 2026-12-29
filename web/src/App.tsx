@@ -912,18 +912,17 @@ export const App: React.FC = () => {
               {dashboard && (
                 <div className="stat-grid">
                   <div
-                    className={`stat-card stat-compact ${assignedKindTab === "bug" ? "stat-active" : ""}`}
+                    className={`stat-card stat-compact ${dashboard.counts.open_bugs > 0 ? "stat-danger" : ""}`}
                     style={{ cursor: "pointer" }}
                     onClick={() => {
-                      setAssignedKindTab("bug");
-                      document.getElementById("assigned-to-me-panel")?.scrollIntoView({ behavior: "smooth" });
+                      document.getElementById("pending-fix-panel")?.scrollIntoView({ behavior: "smooth" });
                     }}
                   >
                     <div className="stat-label">{t(lang, "myOpenBugs")}</div>
                     <div className="stat-value" style={{ color: "var(--danger)" }}>{dashboard.counts.open_bugs}</div>
                   </div>
                   <div
-                    className={`stat-card stat-compact ${dashboard.counts.pending_verify_bugs > 0 ? "stat-active" : ""}`}
+                    className={`stat-card stat-compact ${dashboard.counts.pending_verify_bugs > 0 ? "stat-warn" : ""}`}
                     style={{ cursor: "pointer" }}
                     onClick={() => {
                       document.getElementById("pending-verify-panel")?.scrollIntoView({ behavior: "smooth" });
@@ -970,6 +969,53 @@ export const App: React.FC = () => {
 
               <div className="dashboard-split">
               <div className="dashboard-main-col">
+              {/* Pending fix bugs for current user */}
+              {dashboard && (() => {
+                const pendingFixBugs = dashboard.assigned_to_me.filter(
+                  (it) => it.kind === "bug" && (it.status === "active" || it.status === "in_progress"),
+                );
+                if (pendingFixBugs.length === 0) return null;
+                return (
+                  <div id="pending-fix-panel" className="panel panel-danger">
+                    <div className="panel-head">
+                      <h2 style={{ color: "var(--danger)" }}>
+                        {lang === "zh" ? "待我修复的缺陷" : "Bugs to Fix"} ({pendingFixBugs.length})
+                      </h2>
+                    </div>
+                    <div className="table-wrap">
+                      <table className="table">
+                        <thead>
+                          <tr>
+                            <th>#</th>
+                            <th>{t(lang, "title")}</th>
+                            <th>{t(lang, "priority")}</th>
+                            <th>{t(lang, "status")}</th>
+                            <th>{t(lang, "updatedAt")}</th>
+                            <th>{t(lang, "actions")}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {pendingFixBugs.map((it) => (
+                            <tr key={it.id} className="clickable" onClick={() => void openItemFromAnywhere(it)}>
+                              <td className="item-code">{it.project_key}-{it.seq}</td>
+                              <td className="item-title-cell">{it.title}</td>
+                              <td><span className={`badge badge-${it.priority}`}>{it.priority.toUpperCase()}</span></td>
+                              <td><span className={`badge ${statusBadgeClass(it.status)}`}>{tDynamic(lang, "status", it.status)}</span></td>
+                              <td className="muted">{formatTime(it.updated_at, lang)}</td>
+                              <td onClick={(e) => e.stopPropagation()} style={{ whiteSpace: "nowrap" }}>
+                                <button className="btn btn-xs" onClick={() => void openItemFromAnywhere(it)}>
+                                  {lang === "zh" ? "去处理" : "Open"}
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* Pending verification bugs for current user */}
               {dashboard && dashboard.pending_verify_bugs.length > 0 && (
                 <div id="pending-verify-panel" className="panel panel-verify">
@@ -1200,17 +1246,20 @@ export const App: React.FC = () => {
                     <h2>{t(lang, "recentActivity")}</h2>
                   </div>
                   {dashboard.recent_activities.map((a) => (
-                    <div key={a.id} className="activity-row">
-                      <span>
-                        <strong>{a.actor_name || a.actor_username}</strong>{" "}
-                        {tDynamic(lang, "act", a.action)}{" "}
-                        {a.item_seq && (
-                          <span className="item-code">
-                            {a.project_key}-{a.item_seq} {a.item_title}
-                          </span>
-                        )}
-                      </span>
-                      <span className="muted">{formatTime(a.created_at, lang)}</span>
+                    <div key={a.id} className="activity-feed-item">
+                      <div className="activity-feed-top">
+                        <span className="activity-feed-actor">
+                          <strong>{a.actor_name || a.actor_username}</strong>{" "}
+                          {tDynamic(lang, "act", a.action)}
+                        </span>
+                        <span className="muted activity-feed-time">{formatTime(a.created_at, lang)}</span>
+                      </div>
+                      {a.item_seq && (
+                        <div className="activity-feed-target">
+                          <span className="item-code">{a.project_key}-{a.item_seq}</span>
+                          <span className="activity-feed-title" title={a.item_title ?? undefined}>{a.item_title}</span>
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
