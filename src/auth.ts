@@ -36,7 +36,12 @@ export interface Who {
   display_name: string;
   role: SystemRole;
   session: string;
+  via?: "session" | "token";
 }
+
+export const API_TOKEN_PREFIX = "lt_";
+const MAX_API_TOKENS_PER_USER = 20;
+const DAY_MS = 86_400_000;
 
 interface UserRow extends PublicUser {
   password_hash: string;
@@ -241,6 +246,48 @@ export async function authenticate(req: Request, env: Env): Promise<Who> {
   if (!token) fail("unauthorized", "请先登录");
 
   const hash = await sha256hex(token);
+  const t = now();
+
+  if (token.startsWith(API_TOKEN_PREFIX)) {
+    const row = await env.DB.prepare(
+      `SELECT t.id, t.expires_at, t.revoked_at, t.last_used_at,
+              u.id AS user_id, u.username, u.display_name, u.role, u.disabled_at
+         FROM api_tokens t
+         JOIN users u ON u.id = t.user_id
+        WHERE t.token_hash = ?`,
+    )
+      .bind(hash)
+      .first<{
+        id: string;
+        expires_at: number | null;
+        revoked_at: number | null;
+        last_used_at: number | null;
+        user_id: string;
+        username: string;
+        display_name: string;
+        role: SystemRole;
+        disabled_at: number | null;
+      }>();
+
+    if (!row || row.revoked_at || (row.expires_at !== null && row.expires_at < t)) {
+      fail("unauthorized", "API Token 无效或已失效");
+    }
+    if (row.disabled_at) {
+      fail("forbidden", "账号已被禁用");
+    }
+    if (row.last_used_at === null || t - row.last_used_at > LAST_SEEN_STEP_MS) {
+      await env.DB.prepare("UPDATE api_tokens SET last_used_at = ? WHERE id = ?").bind(t, row.id).run();
+    }
+    return {
+      user: row.user_id,
+      username: row.username,
+      display_name: row.display_name,
+      role: row.role,
+      session: row.id,
+      via: "token",
+    };
+  }
+
   const row = await env.DB.prepare(
     `SELECT s.token_hash, s.expires_at, s.revoked_at, s.last_seen,
             u.id AS user_id, u.username, u.display_name, u.role, u.disabled_at
@@ -261,7 +308,6 @@ export async function authenticate(req: Request, env: Env): Promise<Who> {
       disabled_at: number | null;
     }>();
 
-  const t = now();
   if (!row || row.revoked_at || row.expires_at < t) {
     fail("unauthorized", "登录状态已失效，请重新登录");
   }
@@ -281,12 +327,106 @@ export async function authenticate(req: Request, env: Env): Promise<Who> {
     display_name: row.display_name,
     role: row.role,
     session: row.token_hash,
+    via: "session",
   };
 }
 
 export async function logoutUser(req: Request, env: Env, who: Who): Promise<Response> {
-  await env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE token_hash = ?").bind(now(), who.session).run();
+  if (who.via !== "token") {
+    await env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE token_hash = ?").bind(now(), who.session).run();
+  }
   return json({ ok: true }, 200, { "Set-Cookie": clearCookieHeader(req) });
+}
+
+function requireSessionAuth(who: Who): void {
+  if (who.via === "token") {
+    fail("forbidden", "请使用网页登录会话执行此操作，API Token 暂不支持");
+  }
+}
+
+export async function listApiTokens(env: Env, who: Who): Promise<Response> {
+  requireSessionAuth(who);
+  const rows = (
+    await env.DB.prepare(
+      `SELECT id, name, token_prefix, last_used_at, expires_at, created_at
+         FROM api_tokens
+        WHERE user_id = ? AND revoked_at IS NULL
+        ORDER BY created_at DESC`,
+    )
+      .bind(who.user)
+      .all()
+  ).results;
+  return json({ tokens: rows });
+}
+
+export async function createApiToken(req: Request, env: Env, who: Who): Promise<Response> {
+  requireSessionAuth(who);
+  const body = await readJson<{ name?: string; expires_in_days?: number | null }>(req);
+  const name = (body.name ?? "").trim();
+  if (!name || name.length > 64) {
+    fail("bad_request", "Token 名称不能为空（最多 64 字）");
+  }
+
+  const t = now();
+  let expiresAt: number | null = null;
+  if (body.expires_in_days !== undefined && body.expires_in_days !== null && Number(body.expires_in_days) !== 0) {
+    const days = Number(body.expires_in_days);
+    if (!Number.isInteger(days) || days < 1 || days > 3650) {
+      fail("bad_request", "有效期需为 1-3650 天的整数（或留空表示长期有效）");
+    }
+    expiresAt = t + days * DAY_MS;
+  }
+
+  const countRow = await env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM api_tokens WHERE user_id = ? AND revoked_at IS NULL",
+  )
+    .bind(who.user)
+    .first<{ n: number }>();
+  if (Number(countRow?.n ?? 0) >= MAX_API_TOKENS_PER_USER) {
+    fail("bad_request", "最多只能同时保留 20 个有效 API Token");
+  }
+
+  const id = newId("pat_");
+  const token = newId(API_TOKEN_PREFIX);
+  const tokenPrefix = token.slice(0, 10);
+  const tokenHash = await sha256hex(token);
+
+  await env.DB.prepare(
+    `INSERT INTO api_tokens (id, user_id, name, token_prefix, token_hash, last_used_at, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, NULL, ?, ?)`,
+  )
+    .bind(id, who.user, name, tokenPrefix, tokenHash, expiresAt, t)
+    .run();
+
+  return json(
+    {
+      token,
+      api_token: {
+        id,
+        name,
+        token_prefix: tokenPrefix,
+        last_used_at: null,
+        expires_at: expiresAt,
+        created_at: t,
+      },
+    },
+    201,
+  );
+}
+
+export async function revokeApiToken(env: Env, who: Who, tokenId: string): Promise<Response> {
+  requireSessionAuth(who);
+  const existing = await env.DB.prepare(
+    "SELECT id FROM api_tokens WHERE id = ? AND user_id = ? AND revoked_at IS NULL",
+  )
+    .bind(tokenId, who.user)
+    .first<{ id: string }>();
+  if (!existing) fail("not_found", "API Token 不存在");
+
+  await env.DB.prepare("UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND user_id = ?")
+    .bind(now(), tokenId, who.user)
+    .run();
+  return json({ ok: true });
 }
 
 export async function getMe(env: Env, who: Who): Promise<Response> {
@@ -343,6 +483,7 @@ export async function updateMe(req: Request, env: Env, who: Who): Promise<Respon
 }
 
 export async function changePassword(req: Request, env: Env, who: Who): Promise<Response> {
+  requireSessionAuth(who);
   const body = await readJson<{ old_password?: string; new_password?: string }>(req);
   if (!validPassword(body.new_password)) {
     fail("bad_request", "新密码长度需在 6-128 个字符之间");

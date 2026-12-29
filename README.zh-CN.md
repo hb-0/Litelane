@@ -23,6 +23,7 @@
   - **需求（Story）· 迭代（Sprint）· 任务（Task）· 缺陷（Bug）**：支持需求拆分子任务/关联 Bug、迭代开启与关闭（关闭时可将未完成工作项一键退回待办池或顺延至下一迭代）。
   - **拖拽看板（Kanban）**：按迭代、类型、指派人筛选，跨列拖拽自动按工作项类型流转合法状态。
   - **安全 Markdown 与粘贴截图上传**：描述与评论均支持无 XSS 风险的 Markdown 渲染及 `Ctrl+V` 直接粘贴截图上传（所有附件均受项目权限保护）。
+  - **内置 MCP 接口（`/api/mcp`）**：零依赖无状态 Streamable HTTP MCP 端点，配合个人 API Token（`lt_...`）开放 17 个核心研发工具并严格继承权限（详见 [docs/mcp.zh-CN.md](docs/mcp.zh-CN.md)）。
   - **中英双语**：前后端界面与 API 报错实时切换简体中文 / English。
 
 ## 界面预览
@@ -183,6 +184,31 @@ docker run -d --name litelane --restart unless-stopped \
 - **首个管理员初始化**：首次部署后访问站点会直接引导创建第一个**系统管理员**账号。
 - **团队私有模式（默认 `SIGNUP = "closed"`）**：首个管理员创建完成后自动关闭公开注册，后续由管理员在「成员与存储」页添加/禁用团队成员或重置密码；如需开放自助注册，可将 `wrangler.jsonc` / `wrangler.do.jsonc` 中的 `SIGNUP` 改为 `"open"`。
 - **附件配额控制**：可在 `wrangler.jsonc` / `wrangler.do.jsonc` 中按需调整 `MAX_STORAGE_BYTES`（总空间上限）与 `MAX_ATTACHMENT_BYTES`（单文件上限）后重新部署生效。
+
+## MCP 接入
+
+Litelane 内置无状态 **Streamable HTTP** MCP 端点 `POST /api/mcp`，无需额外部署或引入依赖。
+
+1. 登录后在右上角 **个人资料 → API Token / MCP 接入** 中生成个人 Token（`lt_...`）。
+2. 将以下配置填入 AI 客户端（Cursor / Claude / VS Code 等）：
+
+```json
+{
+  "mcpServers": {
+    "litelane": {
+      "type": "http",
+      "url": "https://你的域名/api/mcp",
+      "headers": {
+        "Authorization": "Bearer lt_你的Token"
+      }
+    }
+  }
+}
+```
+
+- 开放 17 个核心工具（工作台、成员、项目、迭代、燃尽图、工作项查询/创建/更新/批量更新、评论、工时），严格继承当前账号权限。
+- 默认不暴露删除操作、用户/成员管理、Webhook 及存储管理等高危接口。
+- 完整工具参数与协议说明见 [docs/mcp.zh-CN.md](docs/mcp.zh-CN.md)。
 
 ## 开源协议
 

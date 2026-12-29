@@ -1,7 +1,7 @@
 // Idempotent D1 schema bootstrap executed once per isolate on first request.
 // Keeps self-hosted `cloudflare/workerd` containers and Wrangler deploys that skip
 // `wrangler d1 migrations apply` working out of the box.
-// Keep statements in sync with `migrations/0001_*.sql` through `migrations/0011_*.sql`.
+// Keep statements in sync with `migrations/0001_*.sql` through `migrations/0012_*.sql`.
 
 const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS users (
@@ -271,6 +271,18 @@ const SCHEMA_STATEMENTS = [
     active_backend TEXT NOT NULL,
     updated_at INTEGER NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS api_tokens (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    token_prefix TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    last_used_at INTEGER,
+    expires_at INTEGER,
+    revoked_at INTEGER,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_api_tokens_user ON api_tokens(user_id, revoked_at, created_at DESC)`,
 ];
 
 let schemaReady: Promise<void> | null = null;

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { apiFetch, formatTime } from "./api";
 import { AdminStorageView } from "./components/AdminStorageView";
 import { AdminUsersView } from "./components/AdminUsersView";
+import { ApiTokensPanel } from "./components/ApiTokensPanel";
 import { BugStatsView } from "./components/BugStatsView";
 import { CreateItemModal } from "./components/CreateItemModal";
 import { CreateSubmissionModal } from "./components/CreateSubmissionModal";
@@ -1879,6 +1880,7 @@ export const App: React.FC = () => {
                 <button type="submit" className="btn btn-primary">{t(lang, "save")}</button>
               </div>
             </form>
+            <ApiTokensPanel lang={lang} />
           </div>
         </div>
       )}

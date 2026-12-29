@@ -6,13 +6,16 @@
 import {
   authenticate,
   changePassword,
+  createApiToken,
   createUserByAdmin,
   getMe,
   getSystemStatus,
+  listApiTokens,
   listUsers,
   loginUser,
   logoutUser,
   registerUser,
+  revokeApiToken,
   updateMe,
   updateUserByAdmin,
 } from "./auth";
@@ -20,6 +23,7 @@ import { applyActiveStorage } from "./blobs";
 import type { Env } from "./env";
 import { ApiError, errorResponse, fail, json } from "./http";
 import { detectRequestLang } from "./i18n";
+import { handleMcpRequest } from "./mcp";
 import { ensureSchema } from "./schema";
 import {
   cleanupOrphanAttachments,
@@ -115,7 +119,8 @@ function corsHeaders(env: Env, req: Request): Record<string, string> {
     "Access-Control-Allow-Origin": origin,
     "Access-Control-Allow-Credentials": "true",
     "Access-Control-Allow-Methods": "GET,POST,PATCH,DELETE,OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type,Authorization",
+    "Access-Control-Allow-Headers": "Content-Type,Authorization,MCP-Protocol-Version,Mcp-Session-Id",
+    "Access-Control-Expose-Headers": "Mcp-Session-Id",
     Vary: "Origin",
   };
 }
@@ -141,10 +146,17 @@ async function routeApi(req: Request, env: Env, url: URL, ctx?: ExecutionContext
   // Authenticated endpoints
   const who = await authenticate(req, env);
 
+  // MCP Streamable HTTP endpoint (stateless JSON-RPC 2.0)
+  if (p === "/api/mcp") return handleMcpRequest(req, env, who, ctx);
+
   if (m === "POST" && p === "/api/auth/logout") return logoutUser(req, env, who);
   if (m === "GET" && p === "/api/auth/me") return getMe(env, who);
   if (m === "PATCH" && p === "/api/auth/me") return updateMe(req, env, who);
   if (m === "POST" && p === "/api/auth/password") return changePassword(req, env, who);
+  if (m === "GET" && p === "/api/auth/tokens") return listApiTokens(env, who);
+  if (m === "POST" && p === "/api/auth/tokens") return createApiToken(req, env, who);
+  let match = p.match(/^\/api\/auth\/tokens\/([^/]+)$/);
+  if (match && m === "DELETE") return revokeApiToken(env, who, match[1]);
 
   // Dashboard, notifications & storage
   if (m === "GET" && p === "/api/dashboard") return getDashboard(env, who);
@@ -152,7 +164,7 @@ async function routeApi(req: Request, env: Env, url: URL, ctx?: ExecutionContext
   if (m === "POST" && p === "/api/notifications/read") return markNotificationsRead(req, env, who);
   if (m === "GET" && p === "/api/admin/storage") return getStorageInfo(env, who);
   if (m === "POST" && p === "/api/admin/storage/profiles") return handleAdminStorageSaveProfile(req, env, who);
-  let match = p.match(/^\/api\/admin\/storage\/profiles\/([^/]+)$/);
+  match = p.match(/^\/api\/admin\/storage\/profiles\/([^/]+)$/);
   if (match && m === "DELETE") return handleAdminStorageDeleteProfile(env, who, match[1]);
   if (m === "POST" && p === "/api/admin/storage/test") return handleAdminStorageTest(req, env, who);
   if (m === "POST" && p === "/api/admin/storage/switch") return handleAdminStorageSwitch(req, env, who);

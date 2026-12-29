@@ -23,6 +23,7 @@ Lightweight ZenTao-inspired online project management app built on **Cloudflare 
   - **Stories · Sprints · Tasks · Bugs**: Split Stories into linked Tasks/Bugs, manage Sprint lifecycles (with unfinished item rollover to Backlog or another Sprint on close).
   - **Drag-and-Drop Kanban**: Filter by Sprint, item kind, or assignee; dragging cards across columns maps cleanly to each item type's valid status.
   - **Safe Markdown & Paste Screenshots**: Descriptions and comments support XSS-safe Markdown rendering and `Ctrl+V` clipboard screenshot upload (all attachments are protected by project-level auth).
+  - **Built-in MCP Server (`/api/mcp`)**: Zero-dependency stateless Streamable HTTP MCP endpoint authenticated by personal API tokens, exposing 17 core R&D tools with full RBAC enforcement (see [docs/mcp.md](docs/mcp.md)).
   - **Bilingual (EN / ZH)**: Instant language switching across both the Web UI and API error responses.
 
 ## Screenshots
@@ -183,6 +184,31 @@ docker run -d --name litelane --restart unless-stopped \
 - **First-Time Admin Initialization**: Opening the app for the first time prompts you to create the initial **System Administrator** account.
 - **Private Team Mode (`SIGNUP = "closed"`)**: Public sign-up closes automatically after the first admin is created. Admins can add/disable members and reset passwords under **Members & Storage**. Set `"SIGNUP": "open"` in `wrangler.jsonc` / `wrangler.do.jsonc` if you want open self-registration.
 - **Storage Quotas**: Adjust `MAX_STORAGE_BYTES` and `MAX_ATTACHMENT_BYTES` in `wrangler.jsonc` / `wrangler.do.jsonc` and redeploy as needed.
+
+## MCP Integration
+
+Litelane exposes a stateless **Streamable HTTP** MCP endpoint at `POST /api/mcp` with zero extra deployment or dependencies.
+
+1. Open **Profile → API Tokens / MCP** in the Web UI to create a personal API token (`lt_...`).
+2. Add the endpoint to your MCP client (Cursor, Claude Desktop, VS Code, etc.):
+
+```json
+{
+  "mcpServers": {
+    "litelane": {
+      "type": "http",
+      "url": "https://your-litelane-domain.example/api/mcp",
+      "headers": {
+        "Authorization": "Bearer lt_your_token_here"
+      }
+    }
+  }
+}
+```
+
+- Exposes 17 core tools (dashboard, users, projects, sprints, burndown, work items CRUD/batch, comments, and work logs) under the token owner's exact permissions.
+- Intentionally excludes destructive and admin operations (deletes, user/member management, webhooks, storage admin).
+- See [docs/mcp.md](docs/mcp.md) for the full tool reference and protocol details.
 
 ## License
 

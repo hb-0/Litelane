@@ -185,6 +185,12 @@ const ERROR_ZH_TO_EN: Record<string, string> = {
   "所选需求或任务不存在": "Selected stories or tasks not found",
   "测试负责人不是该项目成员": "Test assignee is not a member of this project",
   "无效的提测单状态": "Invalid submission status",
+  "API Token 无效或已失效": "Invalid or expired API token",
+  "API Token 不存在": "API token not found",
+  "请使用网页登录会话执行此操作，API Token 暂不支持": "This action requires a web login session and is not allowed with an API token",
+  "Token 名称不能为空（最多 64 字）": "Token name is required (max 64 chars)",
+  "有效期需为 1-3650 天的整数（或留空表示长期有效）": "Expiration must be an integer between 1 and 3650 days (or empty for no expiry)",
+  "最多只能同时保留 20 个有效 API Token": "You can keep at most 20 active API tokens at a time",
 };
 
 export function localizeErrorMessage(message: string, lang: Lang): string {
@@ -193,6 +199,8 @@ export function localizeErrorMessage(message: string, lang: Lang): string {
   if (exact) return exact;
   let m = message.match(/^未知路由 (.+)$/);
   if (m) return `Unknown route ${m[1]}`;
+  m = message.match(/^缺少必填参数: (.+)$/);
+  if (m) return `Missing required parameter: ${m[1]}`;
   m = message.match(/^S3 连通性测试失败：(.+)$/);
   if (m) return `S3 connectivity test failed: ${m[1]}`;
   m = message.match(/^连通性测试失败：(.+)$/);
