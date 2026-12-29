@@ -542,6 +542,7 @@ export interface TrashedWorkItem {
   id: string;
   project_id: string;
   project_key: string;
+  project_name: string;
   seq: number;
   kind: ItemKind;
   title: string;

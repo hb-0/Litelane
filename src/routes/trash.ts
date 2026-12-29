@@ -127,6 +127,59 @@ export async function updateTrashSettings(req: Request, env: Env, who: Who): Pro
 // Project-scoped work item trash
 // ---------------------------------------------------------------------------
 
+export async function listTrashedItems(req: Request, env: Env, who: Who): Promise<Response> {
+  const url = new URL(req.url);
+  const projectId = url.searchParams.get("project_id")?.trim() || null;
+  if (projectId) {
+    return listProjectTrash(env, who, projectId);
+  }
+
+  const retentionDays = await getTrashRetentionDays(env);
+  const isAdmin = who.role === "admin";
+  const sql = isAdmin
+    ? `SELECT w.id, w.project_id, p.key AS project_key, p.name AS project_name,
+              w.seq, w.kind, w.title, w.status, w.priority,
+              w.parent_id, w.reporter_id, w.deleted_at, w.deleted_by,
+              u1.username AS deleted_by_username, u1.display_name AS deleted_by_name,
+              u2.username AS reporter_username, u2.display_name AS reporter_name,
+              (SELECT COUNT(*) FROM attachments a WHERE a.item_id = w.id AND a.deleted_at IS NULL) AS attachment_count
+         FROM work_items w
+         JOIN projects p ON p.id = w.project_id
+         LEFT JOIN users u1 ON u1.id = w.deleted_by
+         JOIN users u2 ON u2.id = w.reporter_id
+        WHERE p.deleted_at IS NULL AND w.deleted_at IS NOT NULL
+        ORDER BY w.deleted_at DESC
+        LIMIT 200`
+    : `SELECT w.id, w.project_id, p.key AS project_key, p.name AS project_name,
+              w.seq, w.kind, w.title, w.status, w.priority,
+              w.parent_id, w.reporter_id, w.deleted_at, w.deleted_by,
+              u1.username AS deleted_by_username, u1.display_name AS deleted_by_name,
+              u2.username AS reporter_username, u2.display_name AS reporter_name,
+              (SELECT COUNT(*) FROM attachments a WHERE a.item_id = w.id AND a.deleted_at IS NULL) AS attachment_count
+         FROM work_items w
+         JOIN projects p ON p.id = w.project_id
+         JOIN project_members pm ON pm.project_id = w.project_id AND pm.user_id = ?
+         LEFT JOIN users u1 ON u1.id = w.deleted_by
+         JOIN users u2 ON u2.id = w.reporter_id
+        WHERE p.deleted_at IS NULL
+          AND w.deleted_at IS NOT NULL
+          AND (pm.role = 'owner' OR (pm.role = 'member' AND (w.deleted_by = ? OR w.reporter_id = ?)))
+        ORDER BY w.deleted_at DESC
+        LIMIT 200`;
+
+  const rows = (
+    await (isAdmin ? env.DB.prepare(sql) : env.DB.prepare(sql).bind(who.user, who.user, who.user)).all<Record<string, unknown>>()
+  ).results;
+
+  return json({
+    retention_days: retentionDays,
+    items: rows.map((r) => ({
+      ...r,
+      expires_at: expiresAtMs(Number(r.deleted_at), retentionDays),
+    })),
+  });
+}
+
 export async function listProjectTrash(env: Env, who: Who, projectId: string): Promise<Response> {
   const { role } = await requireProjectAccess(env, projectId, who, "member");
   const retentionDays = await getTrashRetentionDays(env);
@@ -139,7 +192,7 @@ export async function listProjectTrash(env: Env, who: Who, projectId: string): P
 
   const rows = (
     await env.DB.prepare(
-      `SELECT w.id, w.project_id, p.key AS project_key, w.seq, w.kind, w.title, w.status, w.priority,
+      `SELECT w.id, w.project_id, p.key AS project_key, p.name AS project_name, w.seq, w.kind, w.title, w.status, w.priority,
               w.parent_id, w.reporter_id, w.deleted_at, w.deleted_by,
               u1.username AS deleted_by_username, u1.display_name AS deleted_by_name,
               u2.username AS reporter_username, u2.display_name AS reporter_name,

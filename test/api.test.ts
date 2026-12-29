@@ -2045,8 +2045,19 @@ describe("Trash bin (soft delete, restore, settings & auto-purge)", () => {
       })).status,
     ).toBe(404);
 
-    // Viewer cannot access project trash; dev sees own deleted story
+    // Viewer cannot access project trash; dev sees own deleted story (both project-scoped and global trash list)
     expect((await api(`/api/projects/${projId}/trash`, { token: qaToken })).status).toBe(403);
+    expect((await api("/api/trash/items", { token: qaToken })).json.items).toHaveLength(0);
+    const devTrashAll = await api("/api/trash/items", { token: devToken });
+    expect(devTrashAll.status).toBe(200);
+    expect(devTrashAll.json.items.map((x: any) => x.id)).toEqual([storyId]);
+    expect(devTrashAll.json.items[0].project_name).toBe("Trash Proj");
+    const devTrashFiltered = await api(`/api/trash/items?project_id=${projId}`, { token: devToken });
+    expect(devTrashFiltered.status).toBe(200);
+    expect(devTrashFiltered.json.items.map((x: any) => x.id)).toEqual([storyId]);
+    const adminTrashAll = await api("/api/trash/items", { token: adminToken });
+    expect(adminTrashAll.status).toBe(200);
+    expect(adminTrashAll.json.items.map((x: any) => x.id)).toContain(storyId);
     const devTrash = await api(`/api/projects/${projId}/trash`, { token: devToken });
     expect(devTrash.status).toBe(200);
     expect(devTrash.json.retention_days).toBe(14);

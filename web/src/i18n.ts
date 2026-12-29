@@ -115,8 +115,8 @@ const DICT = {
   dangerZone: { zh: "危险操作", en: "Danger Zone" },
   deleteProject: { zh: "删除项目", en: "Delete Project" },
   deleteProjectHint: {
-    zh: "删除后项目将先移入「系统设置 → 回收站」，可随时恢复；保留期间仍占用项目标识，到期后将自动彻底删除。",
-    en: "Moves this project to System Settings → Trash where it can be restored. The project key stays reserved until permanently deleted.",
+    zh: "删除后项目将先移入左侧「回收站」，可随时恢复；保留期间仍占用项目标识，到期后将自动彻底删除。",
+    en: "Moves this project to the Trash where it can be restored. The project key stays reserved until permanently deleted.",
   },
   deleteProjectConfirmLabel: { zh: "请输入项目标识以确认移入回收站：", en: "Type the project key to confirm moving to trash:" },
   projectDeleted: { zh: "项目已移入回收站", en: "Project moved to trash" },
@@ -579,13 +579,15 @@ const DICT = {
     en: "Deleted work items stay here for {days} days before automatic permanent deletion.",
   },
   trashMemberHint: {
-    zh: "仅显示你删除或创建的工作项；项目负责人和系统管理员可查看全部。",
-    en: "Showing only items you deleted or reported; project owners and admins can view all.",
+    zh: "仅显示你删除或创建的工作项；项目负责人和系统管理员可查看所辖项目全部。",
+    en: "Showing only items you deleted or reported; project owners and admins can view all in their projects.",
   },
   trashSystemHint: {
-    zh: "已删除的项目会在此保留，保留期间仍占用项目标识（Key），可随时恢复或手动彻底删除。",
-    en: "Deleted projects stay here and reserve their keys until restored or permanently deleted.",
+    zh: "已删除的项目会在此保留 {days} 天，保留期间仍占用项目标识（Key），可随时恢复或手动彻底删除。",
+    en: "Deleted projects stay here for {days} days and reserve their keys until restored or permanently deleted.",
   },
+  allProjects: { zh: "全部项目", en: "All Projects" },
+  projectColumn: { zh: "所属项目", en: "Project" },
   trashRetentionLabel: { zh: "自动清理天数", en: "Retention Days" },
   trashRetentionHint: {
     zh: "1-365 天，到期后由每日定时任务自动彻底删除回收站中的项目与工作项（含附件）。",

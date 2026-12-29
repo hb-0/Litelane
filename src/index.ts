@@ -109,6 +109,7 @@ import { createSprint, deleteSprint, getSprintBurndown, listSprints, updateSprin
 import {
   getTrashSettings,
   listProjectTrash,
+  listTrashedItems,
   listTrashedProjects,
   permanentlyDeleteProject,
   permanentlyDeleteWorkItem,
@@ -184,6 +185,7 @@ async function routeApi(req: Request, env: Env, url: URL, ctx?: ExecutionContext
   if (m === "POST" && p === "/api/admin/webhooks") return createGlobalWebhook(req, env, who);
   if (m === "GET" && p === "/api/admin/trash/settings") return getTrashSettings(env, who);
   if (m === "PATCH" && p === "/api/admin/trash/settings") return updateTrashSettings(req, env, who);
+  if (m === "GET" && p === "/api/trash/items") return listTrashedItems(req, env, who);
   if (m === "GET" && p === "/api/trash/projects") return listTrashedProjects(env, who);
 
   // Users

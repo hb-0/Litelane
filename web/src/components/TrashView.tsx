@@ -1,19 +1,19 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { apiFetch, formatTime } from "../api";
 import { t, tDynamic } from "../i18n";
-import type { Lang, TrashedProject, TrashedWorkItem } from "../types";
+import type { Lang, ProjectSummary, TrashedProject, TrashedWorkItem } from "../types";
 
 interface Props {
   lang: Lang;
-  mode: "project" | "system";
-  projectId?: string;
-  canViewAll?: boolean;
-  refreshKey?: number;
+  isAdmin: boolean;
+  projects: ProjectSummary[];
+  initialRetentionDays: number;
   onChanged?: () => void;
   onRetentionChanged?: (days: number) => void;
   onToast: (msg: string) => void;
-  onError?: (msg: string) => void;
 }
+
+type TrashTab = "items" | "projects";
 
 function formatDaysLeft(lang: Lang, expiresAt: number): string {
   const diffMs = expiresAt - Date.now();
@@ -24,70 +24,65 @@ function formatDaysLeft(lang: Lang, expiresAt: number): string {
 
 export const TrashView: React.FC<Props> = ({
   lang,
-  mode,
-  projectId,
-  canViewAll = true,
-  refreshKey = 0,
+  isAdmin,
+  projects,
+  initialRetentionDays,
   onChanged,
   onRetentionChanged,
   onToast,
-  onError,
 }) => {
+  const [tab, setTab] = useState<TrashTab>("items");
+  const [projectFilter, setProjectFilter] = useState("");
   const [items, setItems] = useState<TrashedWorkItem[]>([]);
-  const [projects, setProjects] = useState<TrashedProject[]>([]);
-  const [retentionDays, setRetentionDays] = useState(30);
-  const [retentionInput, setRetentionInput] = useState("30");
+  const [trashedProjects, setTrashedProjects] = useState<TrashedProject[]>([]);
+  const [retentionDays, setRetentionDays] = useState(initialRetentionDays);
+  const [retentionInput, setRetentionInput] = useState(String(initialRetentionDays));
   const [savingRetention, setSavingRetention] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [localError, setLocalError] = useState("");
+  const [error, setError] = useState("");
 
-  const reportError = useCallback(
-    (msg: string) => {
-      setLocalError(msg);
-      onError?.(msg);
-    },
-    [onError],
-  );
+  useEffect(() => {
+    setRetentionDays(initialRetentionDays);
+    setRetentionInput(String(initialRetentionDays));
+  }, [initialRetentionDays]);
 
   const load = useCallback(async () => {
     setLoading(true);
-    setLocalError("");
+    setError("");
     try {
-      if (mode === "project" && projectId) {
-        const res = await apiFetch<{ retention_days: number; items: TrashedWorkItem[] }>(
-          `/api/projects/${projectId}/trash`,
-        );
+      if (tab === "items") {
+        const qs = projectFilter ? `?project_id=${encodeURIComponent(projectFilter)}` : "";
+        const res = await apiFetch<{ retention_days: number; items: TrashedWorkItem[] }>(`/api/trash/items${qs}`);
         setItems(res.items);
         setRetentionDays(res.retention_days);
+        setRetentionInput(String(res.retention_days));
       } else {
-        const res = await apiFetch<{ retention_days: number; projects: TrashedProject[] }>(
-          "/api/trash/projects",
-        );
-        setProjects(res.projects);
+        const res = await apiFetch<{ retention_days: number; projects: TrashedProject[] }>("/api/trash/projects");
+        setTrashedProjects(res.projects);
         setRetentionDays(res.retention_days);
         setRetentionInput(String(res.retention_days));
       }
     } catch (err: any) {
-      reportError(err?.message ?? "Load failed");
+      setError(err?.message ?? "Load failed");
     } finally {
       setLoading(false);
     }
-  }, [mode, projectId, reportError]);
+  }, [tab, projectFilter]);
 
   useEffect(() => {
     void load();
-  }, [load, refreshKey]);
+  }, [load]);
 
   async function saveRetention(e: React.FormEvent) {
     e.preventDefault();
     const days = Number(retentionInput);
     if (!Number.isInteger(days) || days < 1 || days > 365) {
-      reportError(t(lang, "trashRetentionHint"));
+      setError(t(lang, "trashRetentionHint"));
       return;
     }
     setSavingRetention(true);
-    setLocalError("");
+    setError("");
     try {
       const res = await apiFetch<{ retention_days: number }>("/api/admin/trash/settings", {
         method: "PATCH",
@@ -99,23 +94,23 @@ export const TrashView: React.FC<Props> = ({
       onToast(t(lang, "trashRetentionSaved"));
       await load();
     } catch (err: any) {
-      reportError(err?.message ?? "Save failed");
+      setError(err?.message ?? "Save failed");
     } finally {
       setSavingRetention(false);
     }
   }
 
-  async function restoreItem(id: string) {
+  async function restoreEntry(id: string) {
     setBusyId(id);
-    setLocalError("");
+    setError("");
     try {
-      const path = mode === "project" ? `/api/items/${id}/restore` : `/api/projects/${id}/restore`;
+      const path = tab === "items" ? `/api/items/${id}/restore` : `/api/projects/${id}/restore`;
       await apiFetch(path, { method: "POST" });
       onToast(t(lang, "restoredToast"));
       await load();
       onChanged?.();
     } catch (err: any) {
-      reportError(err?.message ?? "Restore failed");
+      setError(err?.message ?? "Restore failed");
     } finally {
       setBusyId(null);
     }
@@ -124,25 +119,27 @@ export const TrashView: React.FC<Props> = ({
   async function deleteForever(id: string, confirmMsg: string) {
     if (!confirm(confirmMsg)) return;
     setBusyId(id);
-    setLocalError("");
+    setError("");
     try {
-      const path = mode === "project" ? `/api/items/${id}/permanent` : `/api/projects/${id}/permanent`;
+      const path = tab === "items" ? `/api/items/${id}/permanent` : `/api/projects/${id}/permanent`;
       await apiFetch(path, { method: "DELETE" });
       onToast(t(lang, "permanentlyDeletedToast"));
       await load();
       onChanged?.();
     } catch (err: any) {
-      reportError(err?.message ?? "Delete failed");
+      setError(err?.message ?? "Delete failed");
     } finally {
       setBusyId(null);
     }
   }
 
+  const filterableProjects = projects.filter((p) => isAdmin || p.my_role !== "viewer");
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      {localError && <div className="error-banner">{localError}</div>}
+      {error && <div className="error-banner">{error}</div>}
 
-      {mode === "system" && (
+      {isAdmin && (
         <div className="panel">
           <form onSubmit={saveRetention} style={{ display: "flex", alignItems: "flex-end", gap: 12, flexWrap: "wrap" }}>
             <div className="field" style={{ marginBottom: 0, width: 140 }}>
@@ -168,20 +165,55 @@ export const TrashView: React.FC<Props> = ({
         </div>
       )}
 
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+        <div className="pill-tabs">
+          <button
+            type="button"
+            className={`pill-tab ${tab === "items" ? "active" : ""}`}
+            onClick={() => setTab("items")}
+          >
+            {t(lang, "itemCountLabel")}
+          </button>
+          <button
+            type="button"
+            className={`pill-tab ${tab === "projects" ? "active" : ""}`}
+            onClick={() => setTab("projects")}
+          >
+            {t(lang, "projects")}
+          </button>
+        </div>
+
+        {tab === "items" && filterableProjects.length > 0 && (
+          <select
+            className="select select-inline"
+            value={projectFilter}
+            onChange={(e) => setProjectFilter(e.target.value)}
+          >
+            <option value="">{t(lang, "allProjects")}</option>
+            {filterableProjects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} ({p.key})
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+
       <div className="muted" style={{ fontSize: 13 }}>
-        {mode === "project"
+        {tab === "items"
           ? `${t(lang, "trashProjectHint").replace("{days}", String(retentionDays))}${
-              canViewAll ? "" : ` ${t(lang, "trashMemberHint")}`
+              isAdmin ? "" : ` ${t(lang, "trashMemberHint")}`
             }`
-          : t(lang, "trashSystemHint")}
+          : t(lang, "trashSystemHint").replace("{days}", String(retentionDays))}
       </div>
 
       <div className="table-wrap">
-        {mode === "project" ? (
+        {tab === "items" ? (
           <table className="table">
             <thead>
               <tr>
                 <th>#</th>
+                <th>{t(lang, "projectColumn")}</th>
                 <th>{t(lang, "type")}</th>
                 <th>{t(lang, "title")}</th>
                 <th>{t(lang, "deletedBy")}</th>
@@ -193,13 +225,13 @@ export const TrashView: React.FC<Props> = ({
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="muted" style={{ textAlign: "center", padding: 24 }}>
+                  <td colSpan={8} className="muted" style={{ textAlign: "center", padding: 24 }}>
                     Loading...
                   </td>
                 </tr>
               ) : items.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="muted" style={{ textAlign: "center", padding: 24 }}>
+                  <td colSpan={8} className="muted" style={{ textAlign: "center", padding: 24 }}>
                     {t(lang, "trashEmpty")}
                   </td>
                 </tr>
@@ -209,6 +241,7 @@ export const TrashView: React.FC<Props> = ({
                     <td className="item-code">
                       {it.project_key}-{it.seq}
                     </td>
+                    <td className="muted">{it.project_name}</td>
                     <td>
                       <span className={`badge badge-${it.kind}`}>{tDynamic(lang, "kind", it.kind)}</span>
                     </td>
@@ -225,7 +258,7 @@ export const TrashView: React.FC<Props> = ({
                           type="button"
                           className="btn btn-xs btn-primary"
                           disabled={busyId === it.id}
-                          onClick={() => void restoreItem(it.id)}
+                          onClick={() => void restoreEntry(it.id)}
                         >
                           {t(lang, "restore")}
                         </button>
@@ -265,14 +298,14 @@ export const TrashView: React.FC<Props> = ({
                     Loading...
                   </td>
                 </tr>
-              ) : projects.length === 0 ? (
+              ) : trashedProjects.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="muted" style={{ textAlign: "center", padding: 24 }}>
                     {t(lang, "trashEmpty")}
                   </td>
                 </tr>
               ) : (
-                projects.map((p) => (
+                trashedProjects.map((p) => (
                   <tr key={p.id}>
                     <td className="item-code">{p.key}</td>
                     <td className="item-title-cell">{p.name}</td>
@@ -287,7 +320,7 @@ export const TrashView: React.FC<Props> = ({
                           type="button"
                           className="btn btn-xs btn-primary"
                           disabled={busyId === p.id}
-                          onClick={() => void restoreItem(p.id)}
+                          onClick={() => void restoreEntry(p.id)}
                         >
                           {t(lang, "restore")}
                         </button>
