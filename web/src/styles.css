@@ -1371,14 +1371,18 @@ a:hover { text-decoration: underline; }
 .muted { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 
 /* Kanban */
+.kanban-container { height: 100%; }
+.kanban-view { height: 100%; display: flex; flex-direction: column; }
 .kanban-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(240px, 1fr));
   gap: 12px;
-  align-items: start;
+  align-items: stretch;
+  flex: 1;
   overflow-x: auto;
   padding-bottom: 12px;
 }
+.kanban-drop { min-width: 0; }
 .kanban-col {
   background: var(--surface-container);
   border: 1px solid var(--border);

@@ -62,7 +62,7 @@ export const KanbanView: React.FC<Props> = ({
   }
 
   return (
-    <div>
+    <div className="kanban-view">
       <div className="filter-bar">
         <select className="select select-inline" value={sprintFilter} onChange={(e) => onSprintFilterChange(e.target.value)}>
           <option value="">{t(lang, "allSprints")}</option>
@@ -98,13 +98,16 @@ export const KanbanView: React.FC<Props> = ({
           return (
             <div
               key={col}
-              className={`kanban-col ${overCol === col ? "drag-over" : ""}`}
+              className="kanban-drop"
               onDragOver={(e) => {
                 if (!canEdit) return;
                 e.preventDefault();
                 setOverCol(col);
               }}
-              onDragLeave={() => setOverCol((prev) => (prev === col ? null : prev))}
+              onDragLeave={(e) => {
+                if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                setOverCol((prev) => (prev === col ? null : prev));
+              }}
               onDrop={(e) => {
                 e.preventDefault();
                 setOverCol(null);
@@ -113,7 +116,8 @@ export const KanbanView: React.FC<Props> = ({
                 if (canEdit && id) void moveToColumn(id, col);
               }}
             >
-              <div className="kanban-col-head">
+              <div className={`kanban-col ${overCol === col ? "drag-over" : ""}`}>
+                <div className="kanban-col-head">
                 <span>{tDynamic(lang, "col", col)}</span>
                 <span className="badge badge-muted">{colItems.length}</span>
               </div>
@@ -150,6 +154,7 @@ export const KanbanView: React.FC<Props> = ({
                   </div>
                 </div>
               ))}
+              </div>
             </div>
           );
         })}

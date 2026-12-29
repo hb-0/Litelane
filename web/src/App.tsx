@@ -1548,7 +1548,7 @@ export const App: React.FC = () => {
               )}
 
               {tab === "kanban" && (
-                <div className={`loading-container ${itemsLoading ? "is-loading" : ""}`} aria-busy={itemsLoading}>
+                <div className={`loading-container kanban-container ${itemsLoading ? "is-loading" : ""}`} aria-busy={itemsLoading}>
                   <KanbanView
                     lang={lang}
                     items={items}
