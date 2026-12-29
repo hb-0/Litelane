@@ -399,20 +399,54 @@ a:hover { text-decoration: underline; }
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  border: none;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid transparent;
   background: transparent;
-  color: var(--text);
-  font-size: 13.5px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
   text-align: left;
-  transition: background 0.12s;
+  cursor: pointer;
+  transition: background 0.12s ease-out, color 0.12s ease-out, border-color 0.12s ease-out;
 }
-.nav-item:hover { background: var(--hover); }
+.nav-item:hover {
+  background: var(--surface-high);
+  color: var(--text);
+}
 .nav-item.active {
   background: var(--primary-c);
   color: var(--on-primary-c);
   font-weight: 600;
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+.nav-item-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.nav-ico {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+.nav-item:hover .nav-ico,
+.nav-item.active .nav-ico {
+  opacity: 1;
+}
+.nav-proj-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--success);
+  flex-shrink: 0;
+  margin: 0 4px;
+}
+.nav-item.active .nav-proj-dot {
+  background: var(--primary);
 }
 .nav-key {
   font-size: 11px;
@@ -460,7 +494,20 @@ a:hover { text-decoration: underline; }
 }
 .sidebar-foot {
   margin-top: auto;
-  padding-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.sidebar-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.sidebar-user-block {
+  padding-top: 8px;
   border-top: 1px solid var(--border);
   display: flex;
   flex-direction: column;

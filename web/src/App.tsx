@@ -89,6 +89,7 @@ export const App: React.FC = () => {
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [unreadNotifs, setUnreadNotifs] = useState(0);
   const [assignedKindTab, setAssignedKindTab] = useState<"all" | ItemKind>("all");
+  const [activeStatCard, setActiveStatCard] = useState<"fix" | "verify" | "task" | "story" | "all">("all");
   const [reportedKindTab, setReportedKindTab] = useState<"all" | ItemKind>("all");
 
   // Project view state
@@ -807,10 +808,19 @@ export const App: React.FC = () => {
         </div>
 
         <button
+          type="button"
           className={`nav-item ${page.type === "dashboard" ? "active" : ""}`}
           onClick={() => setPage({ type: "dashboard" })}
         >
-          <span>{t(lang, "dashboard")}</span>
+          <span className="nav-item-label">
+            <svg className="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="7" height="7" rx="1.5" />
+              <rect x="14" y="3" width="7" height="7" rx="1.5" />
+              <rect x="3" y="14" width="7" height="7" rx="1.5" />
+              <rect x="14" y="14" width="7" height="7" rx="1.5" />
+            </svg>
+            <span>{t(lang, "dashboard")}</span>
+          </span>
           {(dashboard?.counts.pending_verify_bugs ?? 0) > 0 && (
             <span className="nav-badge-warn" title={t(lang, "myPendingVerifyBugs")}>
               {dashboard!.counts.pending_verify_bugs}
@@ -848,37 +858,59 @@ export const App: React.FC = () => {
               setSelectedIds([]);
             }}
           >
-            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.name}</span>
+            <span className="nav-item-label">
+              <span className="nav-proj-dot" aria-hidden="true" />
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.name}</span>
+            </span>
             <span className="nav-key">{p.key}</span>
           </button>
         ))}
         </div>
 
         <div className="sidebar-foot">
-          <button
-            className={`nav-item ${page.type === "trash" ? "active" : ""}`}
-            onClick={() => setPage({ type: "trash" })}
-          >
-            <span>{t(lang, "trash")}</span>
-          </button>
-          {me.role === "admin" && (
+          <div className="sidebar-nav-group">
             <button
-              className={`nav-item ${page.type === "settings" ? "active" : ""}`}
-              onClick={() => setPage({ type: "settings" })}
+              type="button"
+              className={`nav-item ${page.type === "trash" ? "active" : ""}`}
+              onClick={() => setPage({ type: "trash" })}
             >
-              <span>{t(lang, "systemSettings")}</span>
+              <span className="nav-item-label">
+                <svg className="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M3 6h18" />
+                  <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
+                  <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                </svg>
+                <span>{t(lang, "trash")}</span>
+              </span>
             </button>
-          )}
-          <div className="sidebar-user">
-            <span style={{ fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-              {me.display_name || me.username}
-            </span>
-            <span className="badge badge-muted">{tDynamic(lang, "role", me.role)}</span>
+            {me.role === "admin" && (
+              <button
+                type="button"
+                className={`nav-item ${page.type === "settings" ? "active" : ""}`}
+                onClick={() => setPage({ type: "settings" })}
+              >
+                <span className="nav-item-label">
+                  <svg className="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="3" />
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                  </svg>
+                  <span>{t(lang, "systemSettings")}</span>
+                </span>
+              </button>
+            )}
           </div>
-          <div className="sidebar-controls">
-            <button className="btn btn-xs" onClick={openProfileModal}>{t(lang, "profile")}</button>
-            <button className="btn btn-xs" onClick={() => setShowChangePassword(true)}>{t(lang, "changePassword")}</button>
-            <button className="btn btn-xs btn-danger" onClick={handleLogout}>{t(lang, "signOut")}</button>
+          <div className="sidebar-user-block">
+            <div className="sidebar-user">
+              <span style={{ fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {me.display_name || me.username}
+              </span>
+              <span className="badge badge-muted">{tDynamic(lang, "role", me.role)}</span>
+            </div>
+            <div className="sidebar-controls">
+              <button className="btn btn-xs" onClick={openProfileModal}>{t(lang, "profile")}</button>
+              <button className="btn btn-xs" onClick={() => setShowChangePassword(true)}>{t(lang, "changePassword")}</button>
+              <button className="btn btn-xs btn-danger" onClick={handleLogout}>{t(lang, "signOut")}</button>
+            </div>
           </div>
         </div>
       </aside>
@@ -912,9 +944,10 @@ export const App: React.FC = () => {
               {dashboard && (
                 <div className="stat-grid">
                   <div
-                    className={`stat-card stat-compact ${dashboard.counts.open_bugs > 0 ? "stat-danger" : ""}`}
+                    className={`stat-card stat-compact ${activeStatCard === "fix" ? "stat-active" : dashboard.counts.open_bugs > 0 ? "stat-danger" : ""}`}
                     style={{ cursor: "pointer" }}
                     onClick={() => {
+                      setActiveStatCard("fix");
                       document.getElementById("pending-fix-panel")?.scrollIntoView({ behavior: "smooth" });
                     }}
                   >
@@ -922,9 +955,10 @@ export const App: React.FC = () => {
                     <div className="stat-value" style={{ color: "var(--danger)" }}>{dashboard.counts.open_bugs}</div>
                   </div>
                   <div
-                    className={`stat-card stat-compact ${dashboard.counts.pending_verify_bugs > 0 ? "stat-warn" : ""}`}
+                    className={`stat-card stat-compact ${activeStatCard === "verify" ? "stat-active" : dashboard.counts.pending_verify_bugs > 0 ? "stat-warn" : ""}`}
                     style={{ cursor: "pointer" }}
                     onClick={() => {
+                      setActiveStatCard("verify");
                       document.getElementById("pending-verify-panel")?.scrollIntoView({ behavior: "smooth" });
                     }}
                   >
@@ -932,9 +966,10 @@ export const App: React.FC = () => {
                     <div className="stat-value" style={{ color: "var(--warn)" }}>{dashboard.counts.pending_verify_bugs}</div>
                   </div>
                   <div
-                    className={`stat-card stat-compact ${assignedKindTab === "task" ? "stat-active" : ""}`}
+                    className={`stat-card stat-compact ${activeStatCard === "task" ? "stat-active" : ""}`}
                     style={{ cursor: "pointer" }}
                     onClick={() => {
+                      setActiveStatCard("task");
                       setAssignedKindTab("task");
                       document.getElementById("assigned-to-me-panel")?.scrollIntoView({ behavior: "smooth" });
                     }}
@@ -943,9 +978,10 @@ export const App: React.FC = () => {
                     <div className="stat-value" style={{ color: "var(--primary)" }}>{dashboard.counts.open_tasks}</div>
                   </div>
                   <div
-                    className={`stat-card stat-compact ${assignedKindTab === "story" ? "stat-active" : ""}`}
+                    className={`stat-card stat-compact ${activeStatCard === "story" ? "stat-active" : ""}`}
                     style={{ cursor: "pointer" }}
                     onClick={() => {
+                      setActiveStatCard("story");
                       setAssignedKindTab("story");
                       document.getElementById("assigned-to-me-panel")?.scrollIntoView({ behavior: "smooth" });
                     }}
@@ -954,9 +990,10 @@ export const App: React.FC = () => {
                     <div className="stat-value" style={{ color: "var(--purple)" }}>{dashboard.counts.open_stories}</div>
                   </div>
                   <div
-                    className={`stat-card stat-compact ${assignedKindTab === "all" ? "stat-active" : ""}`}
+                    className={`stat-card stat-compact ${activeStatCard === "all" ? "stat-active" : ""}`}
                     style={{ cursor: "pointer" }}
                     onClick={() => {
+                      setActiveStatCard("all");
                       setAssignedKindTab("all");
                       document.getElementById("assigned-to-me-panel")?.scrollIntoView({ behavior: "smooth" });
                     }}
@@ -1092,7 +1129,14 @@ export const App: React.FC = () => {
                             key={kt.key}
                             type="button"
                             className={`pill-tab ${assignedKindTab === kt.key ? "active" : ""}`}
-                            onClick={() => setAssignedKindTab(kt.key)}
+                            onClick={() => {
+                              setAssignedKindTab(kt.key);
+                              if (kt.key === "all" || kt.key === "story" || kt.key === "task") {
+                                setActiveStatCard(kt.key);
+                              } else {
+                                setActiveStatCard("fix");
+                              }
+                            }}
                           >
                             {kt.label} ({kt.count})
                           </button>
