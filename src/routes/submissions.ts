@@ -30,7 +30,7 @@ const SUBMISSION_SELECT = `
                    ))
               FROM test_submission_items tsi
               JOIN work_items w ON w.id = tsi.item_id
-             WHERE tsi.submission_id = ts.id),
+             WHERE tsi.submission_id = ts.id AND w.deleted_at IS NULL),
            '[]'
          ) AS items_json
     FROM test_submissions ts
@@ -113,7 +113,7 @@ export async function getTestSubmission(env: Env, who: Who, submissionId: string
       `SELECT tc.id, tc.seq, tc.title, tc.priority, tc.story_id, tc.module_id,
               tc.precondition, tc.steps, tc.expected,
               pm.name AS module_name,
-              (SELECT COUNT(*) FROM work_items w WHERE w.case_id = tc.id AND w.kind = 'bug' AND w.status != 'closed') AS open_bug_count
+              (SELECT COUNT(*) FROM work_items w WHERE w.case_id = tc.id AND w.kind = 'bug' AND w.status != 'closed' AND w.deleted_at IS NULL) AS open_bug_count
          FROM test_cases tc
          LEFT JOIN project_modules pm ON pm.id = tc.module_id
         WHERE tc.project_id = ? AND tc.story_id IN (${ph})
@@ -131,7 +131,7 @@ export async function getTestSubmission(env: Env, who: Who, submissionId: string
       `SELECT w.id, w.seq, w.title, w.status, w.priority, w.severity, w.parent_id, p.key AS project_key
          FROM work_items w
          JOIN projects p ON p.id = w.project_id
-        WHERE w.project_id = ? AND w.kind = 'bug' AND w.parent_id IN (${ph})
+        WHERE w.project_id = ? AND w.kind = 'bug' AND w.deleted_at IS NULL AND w.parent_id IN (${ph})
         ORDER BY w.seq DESC`,
     )
       .bind(sub.project_id, ...itemIds)
@@ -173,7 +173,7 @@ export async function createTestSubmission(
   const ph = itemIds.map(() => "?").join(", ");
   const validItems = (
     await env.DB.prepare(
-      `SELECT id, seq, kind, title FROM work_items WHERE project_id = ? AND kind IN ('story', 'task') AND id IN (${ph})`,
+      `SELECT id, seq, kind, title FROM work_items WHERE project_id = ? AND kind IN ('story', 'task') AND deleted_at IS NULL AND id IN (${ph})`,
     )
       .bind(projectId, ...itemIds)
       .all<{ id: string; seq: number; kind: "story" | "task"; title: string }>()

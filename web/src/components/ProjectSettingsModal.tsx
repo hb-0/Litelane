@@ -11,6 +11,7 @@ interface Props {
   members: ProjectMember[];
   modules: ProjectModule[];
   labels: ProjectLabel[];
+  trashRetentionDays?: number;
   onClose: () => void;
   onUpdated: () => void;
   onDeleted: () => void;
@@ -25,6 +26,7 @@ export const ProjectSettingsModal: React.FC<Props> = ({
   members,
   modules,
   labels,
+  trashRetentionDays = 30,
   onClose,
   onUpdated,
   onDeleted,
@@ -324,7 +326,10 @@ export const ProjectSettingsModal: React.FC<Props> = ({
                 <h3 className="settings-pane-title" style={{ color: "var(--danger)" }}>
                   {t(lang, "dangerZone")}
                 </h3>
-                <p className="muted" style={{ margin: "0 0 12px" }}>{t(lang, "deleteProjectHint")}</p>
+                <p className="muted" style={{ margin: "0 0 12px" }}>
+                  {t(lang, "deleteProjectHint")}{" "}
+                  {t(lang, "trashProjectHint").replace("{days}", String(trashRetentionDays))}
+                </p>
                 {!confirmDeleteOpen ? (
                   <button
                     type="button"

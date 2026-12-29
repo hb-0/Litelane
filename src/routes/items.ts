@@ -98,7 +98,7 @@ const ITEM_SELECT = `
          ) AS labels_json,
          (SELECT COUNT(*) FROM comments c WHERE c.item_id = w.id AND c.deleted_at IS NULL) AS comment_count,
          (SELECT COUNT(*) FROM attachments a WHERE a.item_id = w.id AND a.deleted_at IS NULL) AS attachment_count,
-         (SELECT COUNT(*) FROM work_items ch WHERE ch.parent_id = w.id) AS child_count
+         (SELECT COUNT(*) FROM work_items ch WHERE ch.parent_id = w.id AND ch.deleted_at IS NULL) AS child_count
     FROM work_items w
     JOIN projects p ON p.id = w.project_id
     LEFT JOIN project_modules pm ON pm.id = w.module_id
@@ -300,7 +300,7 @@ async function verifyParentItem(
   if (selfId && parentId === selfId) {
     fail("bad_request", "不能将工作项自身设为父项");
   }
-  const parent = await env.DB.prepare("SELECT id, kind FROM work_items WHERE id = ? AND project_id = ?")
+  const parent = await env.DB.prepare("SELECT id, kind FROM work_items WHERE id = ? AND project_id = ? AND deleted_at IS NULL")
     .bind(parentId, projectId)
     .first<{ id: string; kind: ItemKind }>();
   if (!parent) {
@@ -317,16 +317,16 @@ async function verifyParentItem(
 export async function getDashboard(env: Env, who: Who): Promise<Response> {
   const isAdmin = who.role === "admin";
   const projectFilter = isAdmin
-    ? "1 = 1"
-    : "w.project_id IN (SELECT project_id FROM project_members WHERE user_id = ?)";
+    ? "p.deleted_at IS NULL"
+    : "p.deleted_at IS NULL AND w.project_id IN (SELECT project_id FROM project_members WHERE user_id = ?)";
   const activityFilter = isAdmin
-    ? "1 = 1"
-    : "a.project_id IN (SELECT project_id FROM project_members WHERE user_id = ?)";
+    ? "p.deleted_at IS NULL AND (w.id IS NULL OR w.deleted_at IS NULL)"
+    : "p.deleted_at IS NULL AND (w.id IS NULL OR w.deleted_at IS NULL) AND a.project_id IN (SELECT project_id FROM project_members WHERE user_id = ?)";
 
   const [assignedRes, pendingVerifyRes, reportedRes, countsRow, activitiesRes, unreadNotifRow] = await Promise.all([
     env.DB.prepare(
       `${ITEM_SELECT}
-        WHERE w.assignee_id = ? AND w.status NOT IN ('done', 'closed') AND ${projectFilter}
+        WHERE w.deleted_at IS NULL AND w.assignee_id = ? AND w.status NOT IN ('done', 'closed') AND ${projectFilter}
         ORDER BY w.priority ASC, w.updated_at DESC
         LIMIT 50`,
     )
@@ -334,7 +334,7 @@ export async function getDashboard(env: Env, who: Who): Promise<Response> {
       .all(),
     env.DB.prepare(
       `${ITEM_SELECT}
-        WHERE w.kind = 'bug' AND w.status = 'resolved'
+        WHERE w.deleted_at IS NULL AND w.kind = 'bug' AND w.status = 'resolved'
           AND (w.assignee_id = ? OR (w.assignee_id IS NULL AND w.reporter_id = ?))
           AND ${projectFilter}
         ORDER BY w.updated_at DESC
@@ -344,7 +344,7 @@ export async function getDashboard(env: Env, who: Who): Promise<Response> {
       .all(),
     env.DB.prepare(
       `${ITEM_SELECT}
-        WHERE w.reporter_id = ? AND ${projectFilter}
+        WHERE w.deleted_at IS NULL AND w.reporter_id = ? AND ${projectFilter}
         ORDER BY w.updated_at DESC
         LIMIT 30`,
     )
@@ -352,12 +352,13 @@ export async function getDashboard(env: Env, who: Who): Promise<Response> {
       .all(),
     env.DB.prepare(
       `SELECT
-          SUM(CASE WHEN w.assignee_id = ? AND kind = 'story' AND status NOT IN ('done', 'closed') THEN 1 ELSE 0 END) AS open_stories,
-          SUM(CASE WHEN w.assignee_id = ? AND kind = 'task' AND status NOT IN ('done', 'closed') THEN 1 ELSE 0 END) AS open_tasks,
-          SUM(CASE WHEN w.assignee_id = ? AND kind = 'bug' AND status IN ('active', 'in_progress') THEN 1 ELSE 0 END) AS open_bugs,
-          SUM(CASE WHEN kind = 'bug' AND status = 'resolved' AND (w.assignee_id = ? OR (w.assignee_id IS NULL AND w.reporter_id = ?)) THEN 1 ELSE 0 END) AS pending_verify_bugs
+          SUM(CASE WHEN w.assignee_id = ? AND w.kind = 'story' AND w.status NOT IN ('done', 'closed') THEN 1 ELSE 0 END) AS open_stories,
+          SUM(CASE WHEN w.assignee_id = ? AND w.kind = 'task' AND w.status NOT IN ('done', 'closed') THEN 1 ELSE 0 END) AS open_tasks,
+          SUM(CASE WHEN w.assignee_id = ? AND w.kind = 'bug' AND w.status IN ('active', 'in_progress') THEN 1 ELSE 0 END) AS open_bugs,
+          SUM(CASE WHEN w.kind = 'bug' AND w.status = 'resolved' AND (w.assignee_id = ? OR (w.assignee_id IS NULL AND w.reporter_id = ?)) THEN 1 ELSE 0 END) AS pending_verify_bugs
          FROM work_items w
-        WHERE (w.assignee_id = ? OR w.reporter_id = ?) AND ${projectFilter}`,
+         JOIN projects p ON p.id = w.project_id
+        WHERE w.deleted_at IS NULL AND (w.assignee_id = ? OR w.reporter_id = ?) AND ${projectFilter}`,
     )
       .bind(
         ...(isAdmin
@@ -379,7 +380,13 @@ export async function getDashboard(env: Env, who: Who): Promise<Response> {
     )
       .bind(...(isAdmin ? [] : [who.user]))
       .all(),
-    env.DB.prepare("SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read_at IS NULL")
+    env.DB.prepare(
+      `SELECT COUNT(*) AS n
+         FROM notifications n
+         JOIN projects p ON p.id = n.project_id
+         JOIN work_items w ON w.id = n.item_id
+        WHERE n.user_id = ? AND n.read_at IS NULL AND p.deleted_at IS NULL AND w.deleted_at IS NULL`,
+    )
       .bind(who.user)
       .first<{ n: number }>(),
   ]);
@@ -418,7 +425,7 @@ function buildProjectItemsFilter(url: URL, projectId: string): { whereSql: strin
   const sort = url.searchParams.get("sort");
   const q = url.searchParams.get("q")?.trim() ?? "";
 
-  const where: string[] = ["w.project_id = ?"];
+  const where: string[] = ["w.project_id = ?", "w.deleted_at IS NULL"];
   const args: unknown[] = [projectId];
 
   if (kind) {
@@ -625,7 +632,7 @@ export async function getBugStats(req: Request, env: Env, who: Who, projectId: s
   const url = new URL(req.url);
   const sprintId = url.searchParams.get("sprint_id");
 
-  const where: string[] = ["w.project_id = ?", "w.kind = 'bug'"];
+  const where: string[] = ["w.project_id = ?", "w.kind = 'bug'", "w.deleted_at IS NULL"];
   const args: unknown[] = [projectId];
   if (sprintId) {
     if (sprintId === "backlog") {
@@ -1012,15 +1019,15 @@ export async function createWorkItem(
 }
 
 export async function getWorkItem(env: Env, who: Who, itemId: string): Promise<Response> {
-  const item = await env.DB.prepare(`${ITEM_SELECT} WHERE w.id = ?`).bind(itemId).first<WorkItemRow & Record<string, unknown>>();
+  const item = await env.DB.prepare(`${ITEM_SELECT} WHERE w.id = ? AND w.deleted_at IS NULL`).bind(itemId).first<WorkItemRow & Record<string, unknown>>();
   if (!item) fail("not_found", "工作项不存在");
   await requireProjectAccess(env, item.project_id, who, "viewer");
 
   const [parent, childrenRes, commentsRes, attachmentsRes, workLogsRes, activitiesRes, sourceCase, linkedCasesRes] = await Promise.all([
     item.parent_id
-      ? env.DB.prepare("SELECT id, seq, kind, title, status, priority FROM work_items WHERE id = ?").bind(item.parent_id).first()
+      ? env.DB.prepare("SELECT id, seq, kind, title, status, priority FROM work_items WHERE id = ? AND deleted_at IS NULL").bind(item.parent_id).first()
       : Promise.resolve(null),
-    env.DB.prepare(`${ITEM_SELECT} WHERE w.parent_id = ? ORDER BY w.kind ASC, w.seq ASC`).bind(itemId).all(),
+    env.DB.prepare(`${ITEM_SELECT} WHERE w.parent_id = ? AND w.deleted_at IS NULL ORDER BY w.kind ASC, w.seq ASC`).bind(itemId).all(),
     env.DB.prepare(
       `SELECT c.id, c.item_id, c.author_id, u.username AS author_username, u.display_name AS author_name,
               c.body, c.created_at, c.updated_at
@@ -1072,7 +1079,7 @@ export async function getWorkItem(env: Env, who: Who, itemId: string): Promise<R
                     WHERE tr.case_id = tc.id
                     ORDER BY CASE s.status WHEN 'active' THEN 0 WHEN 'planned' THEN 1 ELSE 2 END, COALESCE(tr.executed_at, 0) DESC
                     LIMIT 1) AS latest_run_status,
-                  (SELECT COUNT(*) FROM work_items w WHERE w.case_id = tc.id AND w.kind = 'bug' AND w.status != 'closed') AS open_bug_count
+                  (SELECT COUNT(*) FROM work_items w WHERE w.case_id = tc.id AND w.kind = 'bug' AND w.status != 'closed' AND w.deleted_at IS NULL) AS open_bug_count
              FROM test_cases tc
             WHERE tc.story_id = ?
             ORDER BY tc.priority ASC, tc.seq ASC`,
@@ -1102,7 +1109,7 @@ export async function updateWorkItem(
   itemId: string,
   ctx?: ExecutionContext,
 ): Promise<Response> {
-  const existing = await env.DB.prepare("SELECT * FROM work_items WHERE id = ?").bind(itemId).first<WorkItemRow>();
+  const existing = await env.DB.prepare("SELECT * FROM work_items WHERE id = ? AND deleted_at IS NULL").bind(itemId).first<WorkItemRow>();
   if (!existing) fail("not_found", "工作项不存在");
   const { role } = await requireProjectAccess(env, existing.project_id, who, "member");
 
@@ -1557,7 +1564,7 @@ export async function batchUpdateWorkItems(
 
   const placeholders = itemIds.map(() => "?").join(", ");
   const existingRows = (
-    await env.DB.prepare(`SELECT * FROM work_items WHERE project_id = ? AND id IN (${placeholders})`)
+    await env.DB.prepare(`SELECT * FROM work_items WHERE project_id = ? AND deleted_at IS NULL AND id IN (${placeholders})`)
       .bind(projectId, ...itemIds)
       .all<WorkItemRow>()
   ).results;
@@ -1734,7 +1741,7 @@ export async function batchUpdateWorkItems(
 }
 
 export async function deleteWorkItem(env: Env, who: Who, itemId: string): Promise<Response> {
-  const existing = await env.DB.prepare("SELECT id, project_id, reporter_id FROM work_items WHERE id = ?")
+  const existing = await env.DB.prepare("SELECT id, project_id, reporter_id FROM work_items WHERE id = ? AND deleted_at IS NULL")
     .bind(itemId)
     .first<{ id: string; project_id: string; reporter_id: string }>();
   if (!existing) fail("not_found", "工作项不存在");
@@ -1744,11 +1751,10 @@ export async function deleteWorkItem(env: Env, who: Who, itemId: string): Promis
   }
 
   const t = now();
-  await env.DB.batch([
-    env.DB.prepare("UPDATE attachments SET deleted_at = ?, item_id = NULL WHERE item_id = ?").bind(t, itemId),
-    env.DB.prepare("DELETE FROM work_items WHERE id = ?").bind(itemId),
-  ]);
-  return json({ ok: true });
+  await env.DB.prepare("UPDATE work_items SET deleted_at = ?, deleted_by = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL")
+    .bind(t, who.user, t, itemId)
+    .run();
+  return json({ ok: true, trashed: true });
 }
 
 export async function createComment(
@@ -1763,7 +1769,7 @@ export async function createComment(
             p.key AS project_key, p.name AS project_name
        FROM work_items w
        JOIN projects p ON p.id = w.project_id
-      WHERE w.id = ?`,
+      WHERE w.id = ? AND w.deleted_at IS NULL`,
   )
     .bind(itemId)
     .first<{
@@ -1867,7 +1873,7 @@ export async function deleteComment(env: Env, who: Who, commentId: string): Prom
     `SELECT c.id, c.author_id, w.project_id
        FROM comments c
        JOIN work_items w ON w.id = c.item_id
-      WHERE c.id = ? AND c.deleted_at IS NULL`,
+      WHERE c.id = ? AND c.deleted_at IS NULL AND w.deleted_at IS NULL`,
   )
     .bind(commentId)
     .first<{ id: string; author_id: string; project_id: string }>();
@@ -1888,7 +1894,7 @@ export async function deleteComment(env: Env, who: Who, commentId: string): Prom
 
 export async function createWorkLog(req: Request, env: Env, who: Who, itemId: string): Promise<Response> {
   const existing = await env.DB.prepare(
-    "SELECT id, project_id, status, estimate_hours, spent_hours, remaining_hours FROM work_items WHERE id = ?",
+    "SELECT id, project_id, status, estimate_hours, spent_hours, remaining_hours FROM work_items WHERE id = ? AND deleted_at IS NULL",
   )
     .bind(itemId)
     .first<{
@@ -1986,7 +1992,12 @@ export async function createWorkLog(req: Request, env: Env, who: Who, itemId: st
 }
 
 export async function deleteWorkLog(env: Env, who: Who, logId: string): Promise<Response> {
-  const row = await env.DB.prepare("SELECT id, project_id, item_id, user_id FROM work_logs WHERE id = ?")
+  const row = await env.DB.prepare(
+    `SELECT l.id, l.project_id, l.item_id, l.user_id
+       FROM work_logs l
+       JOIN work_items w ON w.id = l.item_id
+      WHERE l.id = ? AND w.deleted_at IS NULL`,
+  )
     .bind(logId)
     .first<{ id: string; project_id: string; item_id: string; user_id: string }>();
   if (!row) fail("not_found", "工时记录不存在");

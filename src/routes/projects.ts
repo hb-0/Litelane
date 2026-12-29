@@ -33,7 +33,7 @@ export async function requireProjectAccess(
   minRole: ProjectRole = "viewer",
 ): Promise<ProjectAccess> {
   const project = await env.DB.prepare(
-    "SELECT id, key, name, description, status, item_seq, tests_enabled, created_by, created_at, updated_at FROM projects WHERE id = ?",
+    "SELECT id, key, name, description, status, item_seq, tests_enabled, created_by, created_at, updated_at FROM projects WHERE id = ? AND deleted_at IS NULL",
   )
     .bind(projectId)
     .first<ProjectRow>();
@@ -61,22 +61,24 @@ export async function listProjects(env: Env, who: Who): Promise<Response> {
     ? `SELECT p.*,
               COALESCE(pm.role, 'owner') AS my_role,
               (SELECT COUNT(*) FROM project_members m WHERE m.project_id = p.id) AS member_count,
-              (SELECT COUNT(*) FROM work_items w WHERE w.project_id = p.id AND w.kind = 'story' AND w.status NOT IN ('done', 'closed')) AS open_stories,
-              (SELECT COUNT(*) FROM work_items w WHERE w.project_id = p.id AND w.kind = 'task' AND w.status NOT IN ('done', 'closed')) AS open_tasks,
-              (SELECT COUNT(*) FROM work_items w WHERE w.project_id = p.id AND w.kind = 'bug' AND w.status NOT IN ('done', 'closed')) AS open_bugs,
+              (SELECT COUNT(*) FROM work_items w WHERE w.project_id = p.id AND w.deleted_at IS NULL AND w.kind = 'story' AND w.status NOT IN ('done', 'closed')) AS open_stories,
+              (SELECT COUNT(*) FROM work_items w WHERE w.project_id = p.id AND w.deleted_at IS NULL AND w.kind = 'task' AND w.status NOT IN ('done', 'closed')) AS open_tasks,
+              (SELECT COUNT(*) FROM work_items w WHERE w.project_id = p.id AND w.deleted_at IS NULL AND w.kind = 'bug' AND w.status NOT IN ('done', 'closed')) AS open_bugs,
               (SELECT s.name FROM sprints s WHERE s.project_id = p.id AND s.status = 'active' ORDER BY s.created_at DESC LIMIT 1) AS active_sprint_name
          FROM projects p
          LEFT JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = ?
+        WHERE p.deleted_at IS NULL
         ORDER BY CASE WHEN p.status = 'active' THEN 0 ELSE 1 END, p.updated_at DESC`
     : `SELECT p.*,
               pm.role AS my_role,
               (SELECT COUNT(*) FROM project_members m WHERE m.project_id = p.id) AS member_count,
-              (SELECT COUNT(*) FROM work_items w WHERE w.project_id = p.id AND w.kind = 'story' AND w.status NOT IN ('done', 'closed')) AS open_stories,
-              (SELECT COUNT(*) FROM work_items w WHERE w.project_id = p.id AND w.kind = 'task' AND w.status NOT IN ('done', 'closed')) AS open_tasks,
-              (SELECT COUNT(*) FROM work_items w WHERE w.project_id = p.id AND w.kind = 'bug' AND w.status NOT IN ('done', 'closed')) AS open_bugs,
+              (SELECT COUNT(*) FROM work_items w WHERE w.project_id = p.id AND w.deleted_at IS NULL AND w.kind = 'story' AND w.status NOT IN ('done', 'closed')) AS open_stories,
+              (SELECT COUNT(*) FROM work_items w WHERE w.project_id = p.id AND w.deleted_at IS NULL AND w.kind = 'task' AND w.status NOT IN ('done', 'closed')) AS open_tasks,
+              (SELECT COUNT(*) FROM work_items w WHERE w.project_id = p.id AND w.deleted_at IS NULL AND w.kind = 'bug' AND w.status NOT IN ('done', 'closed')) AS open_bugs,
               (SELECT s.name FROM sprints s WHERE s.project_id = p.id AND s.status = 'active' ORDER BY s.created_at DESC LIMIT 1) AS active_sprint_name
          FROM projects p
          JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = ?
+        WHERE p.deleted_at IS NULL
         ORDER BY CASE WHEN p.status = 'active' THEN 0 ELSE 1 END, p.updated_at DESC`;
 
   const rows = (await env.DB.prepare(sql).bind(who.user).all()).results;
@@ -112,6 +114,12 @@ export async function createProject(req: Request, env: Env, who: Who): Promise<R
     ]);
   } catch (e: any) {
     if (String(e?.message ?? e).includes("UNIQUE")) {
+      const trashed = await env.DB.prepare("SELECT id FROM projects WHERE key = ? AND deleted_at IS NOT NULL")
+        .bind(key)
+        .first<{ id: string }>();
+      if (trashed) {
+        fail("conflict", "该项目标识已被回收站中的项目占用，请先恢复或彻底删除");
+      }
       fail("conflict", "该项目标识已被占用");
     }
     throw e;
@@ -157,7 +165,7 @@ export async function getProject(env: Env, who: Who, projectId: string): Promise
           SUM(CASE WHEN kind = 'task' AND status NOT IN ('done', 'closed') THEN 1 ELSE 0 END) AS open_tasks,
           SUM(CASE WHEN kind = 'bug' THEN 1 ELSE 0 END) AS total_bugs,
           SUM(CASE WHEN kind = 'bug' AND status NOT IN ('done', 'closed') THEN 1 ELSE 0 END) AS open_bugs
-         FROM work_items WHERE project_id = ?`,
+         FROM work_items WHERE project_id = ? AND deleted_at IS NULL`,
     )
       .bind(projectId)
       .first(),
@@ -277,21 +285,9 @@ export async function removeProjectMember(env: Env, who: Who, projectId: string,
 
 export async function deleteProject(env: Env, who: Who, projectId: string): Promise<Response> {
   await requireProjectAccess(env, projectId, who, "owner");
-
-  const attRows = (
-    await env.DB.prepare("SELECT storage_key FROM attachments WHERE project_id = ?")
-      .bind(projectId)
-      .all<{ storage_key: string }>()
-  ).results;
-
-  await env.DB.prepare("DELETE FROM projects WHERE id = ?").bind(projectId).run();
-
-  if (attRows.length > 0 && env.ATTACHMENTS) {
-    const keys = attRows.map((r) => r.storage_key);
-    for (let i = 0; i < keys.length; i += 500) {
-      await env.ATTACHMENTS.delete(keys.slice(i, i + 500));
-    }
-  }
-
-  return json({ ok: true });
+  const t = now();
+  await env.DB.prepare("UPDATE projects SET deleted_at = ?, deleted_by = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL")
+    .bind(t, who.user, t, projectId)
+    .run();
+  return json({ ok: true, trashed: true });
 }

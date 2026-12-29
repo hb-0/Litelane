@@ -44,7 +44,7 @@ export async function listModules(env: Env, who: Who, projectId: string): Promis
   const rows = (
     await env.DB.prepare(
       `SELECT m.*,
-              (SELECT COUNT(*) FROM work_items w WHERE w.module_id = m.id) AS item_count
+              (SELECT COUNT(*) FROM work_items w WHERE w.module_id = m.id AND w.deleted_at IS NULL) AS item_count
          FROM project_modules m
         WHERE m.project_id = ?
         ORDER BY m.sort_order ASC, m.created_at ASC`,
@@ -143,7 +143,7 @@ export async function listLabels(env: Env, who: Who, projectId: string): Promise
   const rows = (
     await env.DB.prepare(
       `SELECT l.*,
-              (SELECT COUNT(*) FROM work_item_labels wl WHERE wl.label_id = l.id) AS item_count
+              (SELECT COUNT(*) FROM work_item_labels wl JOIN work_items w ON w.id = wl.item_id WHERE wl.label_id = l.id AND w.deleted_at IS NULL) AS item_count
          FROM project_labels l
         WHERE l.project_id = ?
         ORDER BY l.created_at ASC, l.name ASC`,

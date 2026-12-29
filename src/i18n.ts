@@ -191,6 +191,13 @@ const ERROR_ZH_TO_EN: Record<string, string> = {
   "Token 名称不能为空（最多 64 字）": "Token name is required (max 64 chars)",
   "有效期需为 1-3650 天的整数（或留空表示长期有效）": "Expiration must be an integer between 1 and 3650 days (or empty for no expiry)",
   "最多只能同时保留 20 个有效 API Token": "You can keep at most 20 active API tokens at a time",
+  "该项目标识已被回收站中的项目占用，请先恢复或彻底删除":
+    "Project key is reserved by a project in the trash; restore or permanently delete it first",
+  "回收站中不存在该项目": "Project not found in trash",
+  "回收站中不存在该工作项": "Work item not found in trash",
+  "回收站保留天数需为 1-365 的整数": "Trash retention days must be an integer between 1 and 365",
+  "仅项目负责人、系统管理员、删除人或创建人可执行此操作":
+    "Only project owners, system administrators, the deleter, or the reporter can perform this action",
 };
 
 export function localizeErrorMessage(message: string, lang: Lang): string {

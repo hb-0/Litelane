@@ -4,6 +4,7 @@ import type { Env } from "./env";
 import { storageBackend } from "./blobs";
 import { fail, hashPassword, json, newId, now, readJson, sha256hex, verifyPassword } from "./http";
 import { clientIp, limitAuth } from "./limiter";
+import { getTrashRetentionDays } from "./routes/trash";
 
 export const SESSION_COOKIE = "litelane_session";
 const SESSION_TTL_MS = 30 * 24 * 3_600_000; // 30 days
@@ -137,7 +138,10 @@ async function createSession(env: Env, userId: string): Promise<string> {
 }
 
 export async function getSystemStatus(env: Env): Promise<Response> {
-  const row = await env.DB.prepare("SELECT COUNT(*) AS n FROM users").first<{ n: number }>();
+  const [row, trashRetentionDays] = await Promise.all([
+    env.DB.prepare("SELECT COUNT(*) AS n FROM users").first<{ n: number }>(),
+    getTrashRetentionDays(env),
+  ]);
   const initialized = Number(row?.n ?? 0) > 0;
   return json({
     initialized,
@@ -145,6 +149,7 @@ export async function getSystemStatus(env: Env): Promise<Response> {
     storage_backend: storageBackend(env),
     max_attachment_bytes: maxAttachmentBytes(env),
     max_storage_bytes: maxStorageBytes(env),
+    trash_retention_days: trashRetentionDays,
   });
 }
 

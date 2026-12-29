@@ -24,12 +24,12 @@ const CASE_SELECT = `
          u1.username AS created_by_username,
          u2.display_name AS updated_by_name,
          u2.username AS updated_by_username,
-         (SELECT COUNT(*) FROM work_items w WHERE w.case_id = tc.id AND w.kind = 'bug') AS bug_count,
-         (SELECT COUNT(*) FROM work_items w WHERE w.case_id = tc.id AND w.kind = 'bug' AND w.status != 'closed') AS open_bug_count
+         (SELECT COUNT(*) FROM work_items w WHERE w.case_id = tc.id AND w.kind = 'bug' AND w.deleted_at IS NULL) AS bug_count,
+         (SELECT COUNT(*) FROM work_items w WHERE w.case_id = tc.id AND w.kind = 'bug' AND w.status != 'closed' AND w.deleted_at IS NULL) AS open_bug_count
     FROM test_cases tc
     JOIN projects p ON p.id = tc.project_id
     LEFT JOIN project_modules pm ON pm.id = tc.module_id
-    LEFT JOIN work_items st ON st.id = tc.story_id
+    LEFT JOIN work_items st ON st.id = tc.story_id AND st.deleted_at IS NULL
     JOIN users u1 ON u1.id = tc.created_by
     JOIN users u2 ON u2.id = tc.updated_by
 `;
@@ -47,7 +47,7 @@ async function verifyCaseRefs(
     if (!mod) fail("bad_request", "所属模块不存在或不属于当前项目");
   }
   if (storyId) {
-    const st = await env.DB.prepare("SELECT id, kind FROM work_items WHERE id = ? AND project_id = ?")
+    const st = await env.DB.prepare("SELECT id, kind FROM work_items WHERE id = ? AND project_id = ? AND deleted_at IS NULL")
       .bind(storyId, projectId)
       .first<{ id: string; kind: string }>();
     if (!st || st.kind !== "story") fail("bad_request", "关联的需求不存在或不属于当前项目");
@@ -162,7 +162,7 @@ export async function getTestCase(env: Env, who: Who, caseId: string): Promise<R
     `SELECT w.id, w.seq, w.title, w.status, w.priority, w.severity, p.key AS project_key
        FROM work_items w
        JOIN projects p ON p.id = w.project_id
-      WHERE w.case_id = ? AND w.kind = 'bug'
+      WHERE w.case_id = ? AND w.kind = 'bug' AND w.deleted_at IS NULL
       ORDER BY w.seq DESC`,
   )
     .bind(caseId)
@@ -294,13 +294,13 @@ export async function listSprintTestRuns(env: Env, who: Who, sprintId: string): 
               tc.module_id, pm.name AS module_name,
               tc.story_id, st.seq AS story_seq, st.title AS story_title,
               p.key AS project_key,
-              (SELECT COUNT(*) FROM work_items w WHERE w.case_id = tc.id AND w.kind = 'bug') AS bug_count,
-              (SELECT COUNT(*) FROM work_items w WHERE w.case_id = tc.id AND w.kind = 'bug' AND w.status != 'closed') AS open_bug_count
+              (SELECT COUNT(*) FROM work_items w WHERE w.case_id = tc.id AND w.kind = 'bug' AND w.deleted_at IS NULL) AS bug_count,
+              (SELECT COUNT(*) FROM work_items w WHERE w.case_id = tc.id AND w.kind = 'bug' AND w.status != 'closed' AND w.deleted_at IS NULL) AS open_bug_count
          FROM test_runs tr
          JOIN test_cases tc ON tc.id = tr.case_id
          JOIN projects p ON p.id = tc.project_id
          LEFT JOIN project_modules pm ON pm.id = tc.module_id
-         LEFT JOIN work_items st ON st.id = tc.story_id
+         LEFT JOIN work_items st ON st.id = tc.story_id AND st.deleted_at IS NULL
          LEFT JOIN users u ON u.id = tr.executed_by
         WHERE tr.sprint_id = ?
         ORDER BY CASE tr.status WHEN 'failed' THEN 0 WHEN 'blocked' THEN 1 WHEN 'untested' THEN 2 WHEN 'passed' THEN 3 ELSE 4 END,
@@ -342,7 +342,7 @@ export async function syncSprintTestRuns(env: Env, who: Who, sprintId: string): 
           SELECT ws.item_id
             FROM work_item_sprints ws
             JOIN work_items w ON w.id = ws.item_id
-           WHERE ws.sprint_id = ? AND w.kind = 'story'
+           WHERE ws.sprint_id = ? AND w.kind = 'story' AND w.deleted_at IS NULL
         )`,
   )
     .bind(sprintId, sprint.project_id, sprintId)

@@ -29,4 +29,6 @@ export interface Env {
   LOCATION_HINT?: string;
   /** Optional comma-separated CORS origins for API access. */
   ALLOWED_ORIGINS?: string;
+  /** Default trash bin retention days before automatic permanent deletion (defaults to 30). */
+  TRASH_RETENTION_DAYS?: string;
 }

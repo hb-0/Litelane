@@ -106,6 +106,17 @@ import {
   upsertProjectMember,
 } from "./routes/projects";
 import { createSprint, deleteSprint, getSprintBurndown, listSprints, updateSprint } from "./routes/sprints";
+import {
+  getTrashSettings,
+  listProjectTrash,
+  listTrashedProjects,
+  permanentlyDeleteProject,
+  permanentlyDeleteWorkItem,
+  purgeExpiredTrash,
+  restoreProject,
+  restoreWorkItem,
+  updateTrashSettings,
+} from "./routes/trash";
 
 export { Blobs } from "./blobs";
 export { Limiter } from "./limiter";
@@ -171,6 +182,9 @@ async function routeApi(req: Request, env: Env, url: URL, ctx?: ExecutionContext
   if (m === "POST" && p === "/api/admin/storage/migrate") return handleAdminStorageMigrate(req, env, who);
   if (m === "GET" && p === "/api/admin/webhooks") return listGlobalWebhooks(env, who);
   if (m === "POST" && p === "/api/admin/webhooks") return createGlobalWebhook(req, env, who);
+  if (m === "GET" && p === "/api/admin/trash/settings") return getTrashSettings(env, who);
+  if (m === "PATCH" && p === "/api/admin/trash/settings") return updateTrashSettings(req, env, who);
+  if (m === "GET" && p === "/api/trash/projects") return listTrashedProjects(env, who);
 
   // Users
   if (m === "GET" && p === "/api/users") return listUsers(env, who);
@@ -181,6 +195,12 @@ async function routeApi(req: Request, env: Env, url: URL, ctx?: ExecutionContext
   // Projects & members
   if (m === "GET" && p === "/api/projects") return listProjects(env, who);
   if (m === "POST" && p === "/api/projects") return createProject(req, env, who);
+  match = p.match(/^\/api\/projects\/([^/]+)\/restore$/);
+  if (match && m === "POST") return restoreProject(env, who, match[1]);
+  match = p.match(/^\/api\/projects\/([^/]+)\/permanent$/);
+  if (match && m === "DELETE") return permanentlyDeleteProject(env, who, match[1]);
+  match = p.match(/^\/api\/projects\/([^/]+)\/trash$/);
+  if (match && m === "GET") return listProjectTrash(env, who, match[1]);
   match = p.match(/^\/api\/projects\/([^/]+)$/);
   if (match) {
     if (m === "GET") return getProject(env, who, match[1]);
@@ -254,6 +274,10 @@ async function routeApi(req: Request, env: Env, url: URL, ctx?: ExecutionContext
     if (m === "GET") return listProjectItems(req, env, who, match[1]);
     if (m === "POST") return createWorkItem(req, env, who, match[1], ctx);
   }
+  match = p.match(/^\/api\/items\/([^/]+)\/restore$/);
+  if (match && m === "POST") return restoreWorkItem(env, who, match[1]);
+  match = p.match(/^\/api\/items\/([^/]+)\/permanent$/);
+  if (match && m === "DELETE") return permanentlyDeleteWorkItem(env, who, match[1]);
   match = p.match(/^\/api\/items\/([^/]+)$/);
   if (match) {
     if (m === "GET") return getWorkItem(env, who, match[1]);
@@ -357,6 +381,6 @@ export default {
   async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
     await ensureSchema(env.DB);
     await applyActiveStorage(env, { force: true });
-    await Promise.all([cleanupOrphanAttachments(env), cleanupOldNotifications(env)]);
+    await Promise.all([cleanupOrphanAttachments(env), cleanupOldNotifications(env), purgeExpiredTrash(env)]);
   },
 };

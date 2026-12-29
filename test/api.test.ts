@@ -1,5 +1,6 @@
-import { SELF } from "cloudflare:test";
+import { env, SELF } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
+import { purgeExpiredTrash } from "../src/routes/trash";
 import {
   buildWebhookRequest,
   detectWebhookProvider,
@@ -629,7 +630,7 @@ describe("Litelane full workflow (R2 mode)", () => {
     // Non-owner member (Carol) cannot delete Bob's project
     expect((await api(`/api/projects/${bobProjId}`, { method: "DELETE", token: carolToken })).status).toBe(403);
 
-    // Project owner (Bob) deletes his own project
+    // Project owner (Bob) moves his own project to trash (soft delete)
     expect((await api(`/api/projects/${bobProjId}`, { method: "DELETE", token: bobToken })).status).toBe(200);
     expect((await api(`/api/projects/${bobProjId}`, { token: adminToken })).status).toBe(404);
     expect((await api(`/api/items/${bobItemId}`, { token: adminToken })).status).toBe(404);
@@ -639,15 +640,31 @@ describe("Litelane full workflow (R2 mode)", () => {
       })).status,
     ).toBe(404);
 
-    // Storage quota reflects deleted project's attachments are purged
+    // Key remains reserved while in trash
+    const dupKey = await api("/api/projects", {
+      method: "POST",
+      token: adminToken,
+      body: { key: "PA1", name: "Conflicting Project" },
+    });
+    expect(dupKey.status).toBe(409);
+
+    // Attachments remain accounted for while project is in trash
+    const storageTrashed = await api("/api/admin/storage", { token: adminToken });
+    expect(storageTrashed.status).toBe(200);
+    expect(storageTrashed.json.used_bytes).toBe(5);
+    expect(storageTrashed.json.file_count).toBe(1);
+
+    // Permanently deleting the trashed project purges attachments and frees key
+    expect((await api(`/api/projects/${bobProjId}/permanent`, { method: "DELETE", token: bobToken })).status).toBe(200);
     const storageAfter = await api("/api/admin/storage", { token: adminToken });
     expect(storageAfter.status).toBe(200);
     expect(storageAfter.json.used_bytes).toBe(0);
     expect(storageAfter.json.file_count).toBe(0);
 
-    // System admin can delete the initial project too
+    // System admin can move the initial project to trash and permanently delete it
     expect((await api(`/api/projects/${projectId}`, { method: "DELETE", token: adminToken })).status).toBe(200);
     expect((await api(`/api/projects/${projectId}`, { token: adminToken })).status).toBe(404);
+    expect((await api(`/api/projects/${projectId}/permanent`, { method: "DELETE", token: adminToken })).status).toBe(200);
   });
 });
 
@@ -1960,5 +1977,110 @@ describe("Phase 4: lightweight test cases, sprint runs & bug linking", () => {
     // 5. Non-submitter member cannot delete; submitter can delete
     expect((await api(`/api/test-submissions/${sub1Id}`, { method: "DELETE", token: qa.token })).status).toBe(403);
     expect((await api(`/api/test-submissions/${sub1Id}`, { method: "DELETE", token: dev.token })).status).toBe(200);
+  });
+});
+
+describe("Trash bin (soft delete, restore, settings & auto-purge)", () => {
+  it("handles work item and project trash, visibility, restore, retention settings, and expiration purge", async () => {
+    const adminLogin = await api("/api/auth/login", {
+      method: "POST",
+      body: { username: "alice", password: "password123" },
+    });
+    expect(adminLogin.status).toBe(200);
+    const adminToken = adminLogin.json.token as string;
+    const usedBefore = (await api("/api/admin/storage", { token: adminToken })).json.used_bytes as number;
+
+    const u1 = await api("/api/users", {
+      method: "POST",
+      token: adminToken,
+      body: { username: "tdev", password: "password123", display_name: "Dev" },
+    });
+    const u2 = await api("/api/users", {
+      method: "POST",
+      token: adminToken,
+      body: { username: "tqa", password: "password123", display_name: "QA" },
+    });
+    const devToken = (await api("/api/auth/login", { method: "POST", body: { username: "tdev", password: "password123" } })).json.token as string;
+    const qaToken = (await api("/api/auth/login", { method: "POST", body: { username: "tqa", password: "password123" } })).json.token as string;
+
+    // Default retention is 30 days and admin can update it
+    expect((await api("/api/status")).json.trash_retention_days).toBe(30);
+    expect((await api("/api/admin/trash/settings", { method: "PATCH", token: devToken, body: { retention_days: 7 } })).status).toBe(403);
+    expect((await api("/api/admin/trash/settings", { method: "PATCH", token: adminToken, body: { retention_days: 0 } })).status).toBe(400);
+    const upd = await api("/api/admin/trash/settings", { method: "PATCH", token: adminToken, body: { retention_days: 14 } });
+    expect(upd.status).toBe(200);
+    expect(upd.json.retention_days).toBe(14);
+    expect((await api("/api/status")).json.trash_retention_days).toBe(14);
+
+    // Create project & members
+    const proj = await api("/api/projects", { method: "POST", token: adminToken, body: { key: "TRSH", name: "Trash Proj" } });
+    const projId = proj.json.project.id as string;
+    await api(`/api/projects/${projId}/members`, { method: "POST", token: adminToken, body: { user_id: u1.json.user.id, role: "member" } });
+    await api(`/api/projects/${projId}/members`, { method: "POST", token: adminToken, body: { user_id: u2.json.user.id, role: "viewer" } });
+
+    // Create story, child task, and attachment on story
+    const story = await api(`/api/projects/${projId}/items`, { method: "POST", token: devToken, body: { kind: "story", title: "Main Story" } });
+    const storyId = story.json.item.id as string;
+    const child = await api(`/api/projects/${projId}/items`, {
+      method: "POST",
+      token: devToken,
+      body: { kind: "task", title: "Child Task", parent_id: storyId },
+    });
+    const childId = child.json.item.id as string;
+
+    const form = new FormData();
+    form.append("file", new File([new Uint8Array([9, 8, 7])], "spec.bin", { type: "application/octet-stream" }));
+    form.append("item_id", storyId);
+    const att = await api(`/api/projects/${projId}/attachments`, { method: "POST", token: devToken, form });
+    const attId = att.json.attachment.id as string;
+
+    // Soft delete story -> hidden from list, child remains, attachment inaccessible
+    expect((await api(`/api/items/${storyId}`, { method: "DELETE", token: devToken })).status).toBe(200);
+    expect((await api(`/api/items/${storyId}`, { token: devToken })).status).toBe(404);
+    expect((await api(`/api/items/${childId}`, { token: devToken })).status).toBe(200);
+    expect((await api(`/api/items/${childId}`, { token: devToken })).json.parent).toBeNull();
+    expect(
+      (await SELF.fetch(`https://litelane.test/api/attachments/${attId}`, {
+        headers: { Authorization: `Bearer ${devToken}` },
+      })).status,
+    ).toBe(404);
+
+    // Viewer cannot access project trash; dev sees own deleted story
+    expect((await api(`/api/projects/${projId}/trash`, { token: qaToken })).status).toBe(403);
+    const devTrash = await api(`/api/projects/${projId}/trash`, { token: devToken });
+    expect(devTrash.status).toBe(200);
+    expect(devTrash.json.retention_days).toBe(14);
+    expect(devTrash.json.items.map((x: any) => x.id)).toEqual([storyId]);
+
+    // Restore story -> item, child link, and attachment all work again
+    expect((await api(`/api/items/${storyId}/restore`, { method: "POST", token: devToken })).status).toBe(200);
+    expect((await api(`/api/items/${storyId}`, { token: devToken })).status).toBe(200);
+    expect((await api(`/api/items/${childId}`, { token: devToken })).json.parent.id).toBe(storyId);
+    expect(
+      (await SELF.fetch(`https://litelane.test/api/attachments/${attId}`, {
+        headers: { Authorization: `Bearer ${devToken}` },
+      })).status,
+    ).toBe(200);
+
+    // Trash story again, then trash project, restore project -> story stays in trash!
+    expect((await api(`/api/items/${storyId}`, { method: "DELETE", token: devToken })).status).toBe(200);
+    expect((await api(`/api/projects/${projId}`, { method: "DELETE", token: adminToken })).status).toBe(200);
+    expect((await api(`/api/projects/${projId}`, { token: adminToken })).status).toBe(404);
+
+    const projTrash = await api("/api/trash/projects", { token: adminToken });
+    expect(projTrash.json.projects.map((p: any) => p.id)).toContain(projId);
+    expect((await api(`/api/projects/${projId}/restore`, { method: "POST", token: adminToken })).status).toBe(200);
+    expect((await api(`/api/projects/${projId}`, { token: adminToken })).status).toBe(200);
+    expect((await api(`/api/items/${storyId}`, { token: adminToken })).status).toBe(404);
+    expect((await api(`/api/projects/${projId}/trash`, { token: adminToken })).json.items.map((x: any) => x.id)).toEqual([storyId]);
+
+    // Expire story past 14 days and run scheduled purge
+    const oldTs = Date.now() - 15 * 86_400_000;
+    const testEnv = env as any;
+    await testEnv.DB.prepare("UPDATE work_items SET deleted_at = ? WHERE id = ?").bind(oldTs, storyId).run();
+    const purged = await purgeExpiredTrash(testEnv);
+    expect(purged.purged_items).toBe(1);
+    expect((await api(`/api/projects/${projId}/trash`, { token: adminToken })).json.items).toHaveLength(0);
+    expect((await api("/api/admin/storage", { token: adminToken })).json.used_bytes).toBe(usedBefore);
   });
 });

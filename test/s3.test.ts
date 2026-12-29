@@ -232,12 +232,19 @@ describe("Litelane S3-compatible object storage mode (no R2)", () => {
     expect(statsJson.profiles[0].from_env).toBe(true);
     expect(statsJson.profiles[0].secret_access_key).toBeUndefined();
 
-    // Deleting project triggers batched POST ?delete=
+    // Moving project to trash keeps S3 objects intact; permanent delete triggers batched POST ?delete=
     const delProj = await SELF.fetch(`https://litelane.test/api/projects/${projectId}`, {
       method: "DELETE",
       headers: { Authorization: `Bearer ${token}` },
     });
     expect(delProj.status).toBe(200);
+    expect(store.size).toBe(2);
+
+    const permDelProj = await SELF.fetch(`https://litelane.test/api/projects/${projectId}/permanent`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(permDelProj.status).toBe(200);
     expect(store.size).toBe(0);
     expect(log.some((r) => r.method === "POST" && r.url.includes("?delete=") && Boolean(r.md5))).toBe(true);
   });

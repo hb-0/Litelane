@@ -14,6 +14,7 @@ import { NotificationBell } from "./components/NotificationBell";
 import { ProjectSettingsModal } from "./components/ProjectSettingsModal";
 import { SprintsView } from "./components/SprintsView";
 import { TestsView } from "./components/TestsView";
+import { TrashView } from "./components/TrashView";
 import { WebhookManager } from "./components/WebhookManager";
 import { getInitialLang, persistLang, t, tDynamic } from "./i18n";
 import {
@@ -38,8 +39,8 @@ type NavPage =
   | { type: "dashboard" }
   | { type: "settings" }
   | { type: "project"; projectId: string };
-type SettingsTab = "users" | "storage" | "webhooks";
-type ProjectTab = "sprints" | "stories" | "tasks" | "bugs" | "kanban" | "tests";
+type SettingsTab = "users" | "storage" | "webhooks" | "trash";
+type ProjectTab = "sprints" | "stories" | "tasks" | "bugs" | "kanban" | "tests" | "trash";
 
 function statusBadgeClass(status: string): string {
   if (status === "in_progress") return "badge-progress";
@@ -258,7 +259,7 @@ export const App: React.FC = () => {
 
   const loadProjectItems = useCallback(
     async (projectId: string, currentTab: ProjectTab) => {
-      if (currentTab === "sprints" || currentTab === "tests") return;
+      if (currentTab === "sprints" || currentTab === "tests" || currentTab === "trash") return;
       const params = buildListParams(currentTab);
       params.set("limit", "200");
 
@@ -379,19 +380,18 @@ export const App: React.FC = () => {
     void loadProjectItems(page.projectId, tab).catch((e) => setGlobalError(e.message));
   }, [me, page, tab, loadProjectItems]);
 
-  // If tests module is disabled in project settings while viewing the Tests tab, switch back to Sprints.
+  // If tests module is disabled or viewer lands on trash tab, switch back to Sprints.
   useEffect(() => {
     if (
       page.type === "project" &&
       projectDetail &&
       projectDetail.id === page.projectId &&
-      projectDetail.tests_enabled !== undefined &&
-      !projectDetail.tests_enabled &&
-      tab === "tests"
+      ((projectDetail.tests_enabled !== undefined && !projectDetail.tests_enabled && tab === "tests") ||
+        (projectDetail.my_role === "viewer" && me?.role !== "admin" && tab === "trash"))
     ) {
       setTab("sprints");
     }
-  }, [page, projectDetail, tab]);
+  }, [page, projectDetail, tab, me?.role]);
 
   // Deep link support (?project=...&item=...) from webhook cards
   useEffect(() => {
@@ -1123,6 +1123,7 @@ export const App: React.FC = () => {
                 { key: "users", label: t(lang, "memberAdmin") },
                 { key: "storage", label: t(lang, "storageAdmin") },
                 { key: "webhooks", label: t(lang, "webhookAdmin") },
+                { key: "trash", label: t(lang, "trash") },
               ] as { key: SettingsTab; label: string }[]).map((tb) => (
                 <button
                   key={tb.key}
@@ -1145,6 +1146,17 @@ export const App: React.FC = () => {
                 />
               )}
               {settingsTab === "webhooks" && <WebhookManager lang={lang} scope="global" onToast={showToast} />}
+              {settingsTab === "trash" && (
+                <TrashView
+                  lang={lang}
+                  mode="system"
+                  onChanged={() => void loadProjects()}
+                  onRetentionChanged={(days) =>
+                    setStatus((prev) => (prev ? { ...prev, trash_retention_days: days } : prev))
+                  }
+                  onToast={showToast}
+                />
+              )}
             </div>
           </>
         )}
@@ -1195,6 +1207,7 @@ export const App: React.FC = () => {
                 "bugs",
                 "kanban",
                 ...(testsEnabled ? (["tests"] as ProjectTab[]) : []),
+                ...(canEditProject ? (["trash"] as ProjectTab[]) : []),
               ] as ProjectTab[]).map((tb) => (
                 <button
                   key={tb}
@@ -1202,7 +1215,7 @@ export const App: React.FC = () => {
                   onClick={() => {
                     setTab(tb);
                     setReporterFilter("");
-                    if (tb !== "kanban" && tb !== "sprints" && tb !== "tests") setStatusFilter("open");
+                    if (tb !== "kanban" && tb !== "sprints" && tb !== "tests" && tb !== "trash") setStatusFilter("open");
                   }}
                 >
                   {t(lang, tb)}
@@ -1266,6 +1279,19 @@ export const App: React.FC = () => {
                   canEdit={canEditProject}
                   onSelectItem={(id) => setActiveItemId(id)}
                   onMoved={() => void refreshCurrent()}
+                  onError={setGlobalError}
+                />
+              )}
+
+              {tab === "trash" && canEditProject && (
+                <TrashView
+                  lang={lang}
+                  mode="project"
+                  projectId={currentProject.id}
+                  canViewAll={canOwnerProject}
+                  refreshKey={statsRefreshKey}
+                  onChanged={() => void refreshCurrent()}
+                  onToast={showToast}
                   onError={setGlobalError}
                 />
               )}
@@ -1730,6 +1756,7 @@ export const App: React.FC = () => {
           modules={modules}
           labels={labels}
           testsEnabled={testsEnabled}
+          trashRetentionDays={status?.trash_retention_days ?? 30}
           onClose={() => setActiveItemId(null)}
           onChanged={() => void refreshCurrent()}
           onOpenItem={(id) => setActiveItemId(id)}
@@ -1788,6 +1815,7 @@ export const App: React.FC = () => {
           members={members}
           modules={modules}
           labels={labels}
+          trashRetentionDays={status?.trash_retention_days ?? 30}
           onClose={() => setShowProjectSettings(false)}
           onUpdated={() => void refreshCurrent()}
           onToast={showToast}

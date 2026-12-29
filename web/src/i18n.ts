@@ -115,11 +115,11 @@ const DICT = {
   dangerZone: { zh: "危险操作", en: "Danger Zone" },
   deleteProject: { zh: "删除项目", en: "Delete Project" },
   deleteProjectHint: {
-    zh: "删除后将永久清空该项目下所有需求、迭代、任务、缺陷、评论及附件，无法恢复。",
-    en: "Permanently deletes this project and all of its stories, sprints, tasks, bugs, comments, and attachments. This cannot be undone.",
+    zh: "删除后项目将先移入「系统设置 → 回收站」，可随时恢复；保留期间仍占用项目标识，到期后将自动彻底删除。",
+    en: "Moves this project to System Settings → Trash where it can be restored. The project key stays reserved until permanently deleted.",
   },
-  deleteProjectConfirmLabel: { zh: "请输入项目标识以确认删除：", en: "Type the project key to confirm deletion:" },
-  projectDeleted: { zh: "项目已删除", en: "Project deleted" },
+  deleteProjectConfirmLabel: { zh: "请输入项目标识以确认移入回收站：", en: "Type the project key to confirm moving to trash:" },
+  projectDeleted: { zh: "项目已移入回收站", en: "Project moved to trash" },
 
   // Roles
   role_admin: { zh: "系统管理员", en: "Admin" },
@@ -570,6 +570,56 @@ const DICT = {
   submissionRelatedBugs: { zh: "关联缺陷", en: "Related Bugs" },
   submissionNoCasesHint: { zh: "暂无关联测试用例（不影响提测流转，可直接点击「提 Bug」）", en: "No linked test cases (submissions work fine without cases)." },
   selectItemsHint: { zh: "请勾选本次要提测的需求或任务", en: "Select stories or tasks to submit" },
+
+  // Trash bin
+  trash: { zh: "回收站", en: "Trash" },
+  trashEmpty: { zh: "回收站为空", en: "Trash is empty" },
+  trashProjectHint: {
+    zh: "删除的工作项会在此保留 {days} 天，到期后由系统自动彻底删除。",
+    en: "Deleted work items stay here for {days} days before automatic permanent deletion.",
+  },
+  trashMemberHint: {
+    zh: "仅显示你删除或创建的工作项；项目负责人和系统管理员可查看全部。",
+    en: "Showing only items you deleted or reported; project owners and admins can view all.",
+  },
+  trashSystemHint: {
+    zh: "已删除的项目会在此保留，保留期间仍占用项目标识（Key），可随时恢复或手动彻底删除。",
+    en: "Deleted projects stay here and reserve their keys until restored or permanently deleted.",
+  },
+  trashRetentionLabel: { zh: "自动清理天数", en: "Retention Days" },
+  trashRetentionHint: {
+    zh: "1-365 天，到期后由每日定时任务自动彻底删除回收站中的项目与工作项（含附件）。",
+    en: "1-365 days. Expired projects, work items, and their attachments are purged daily.",
+  },
+  trashRetentionSaved: { zh: "回收站保留天数已保存", en: "Trash retention days saved" },
+  deletedBy: { zh: "删除人", en: "Deleted By" },
+  deletedAt: { zh: "删除时间", en: "Deleted At" },
+  autoDeleteIn: { zh: "剩余保留", en: "Auto-purge" },
+  daysLeft: { zh: "{n} 天后", en: "in {n}d" },
+  purgeSoon: { zh: "即将清理", en: "Soon" },
+  restore: { zh: "恢复", en: "Restore" },
+  permanentDelete: { zh: "彻底删除", en: "Delete Forever" },
+  restoredToast: { zh: "已恢复", en: "Restored" },
+  permanentlyDeletedToast: { zh: "已彻底删除", en: "Permanently deleted" },
+  itemTrashedToast: { zh: "已移入回收站", en: "Moved to trash" },
+  confirmMoveToTrash: {
+    zh: "确定将此工作项移入回收站吗？将在 {days} 天后自动彻底删除。",
+    en: "Move this work item to trash? It will be permanently deleted after {days} days.",
+  },
+  confirmMoveToTrashWithChildren: {
+    zh: "该工作项下还有 {count} 个关联子项，移入回收站不会连带删除它们（仍会保留在项目中）。确定继续移入回收站吗？将在 {days} 天后自动彻底删除。",
+    en: "This item has {count} linked child item(s) which will remain in the project. Move this item to trash? It will be permanently deleted after {days} days.",
+  },
+  confirmPermanentDeleteItem: {
+    zh: "确定彻底删除该工作项吗？关联评论、工时与附件将被永久清除，无法恢复！",
+    en: "Permanently delete this work item and its comments, work logs, and attachments? This cannot be undone!",
+  },
+  confirmPermanentDeleteProject: {
+    zh: "确定彻底删除项目「{name}」（{key}）吗？所有工作项、迭代、评论与附件将被永久清除，无法恢复！",
+    en: "Permanently delete project \"{name}\" ({key}) and all of its data and attachments? This cannot be undone!",
+  },
+  itemCountLabel: { zh: "工作项", en: "Items" },
+  attachmentsCountLabel: { zh: "附件", en: "Files" },
 } as const;
 
 export type DictKey = keyof typeof DICT;

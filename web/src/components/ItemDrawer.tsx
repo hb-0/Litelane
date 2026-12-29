@@ -33,6 +33,7 @@ interface Props {
   modules: ProjectModule[];
   labels: ProjectLabel[];
   testsEnabled?: boolean;
+  trashRetentionDays?: number;
   onClose: () => void;
   onChanged: () => void;
   onOpenItem: (id: string) => void;
@@ -52,6 +53,7 @@ export const ItemDrawer: React.FC<Props> = ({
   modules,
   labels,
   testsEnabled = true,
+  trashRetentionDays = 30,
   onClose,
   onChanged,
   onOpenItem,
@@ -266,9 +268,18 @@ export const ItemDrawer: React.FC<Props> = ({
   }
 
   async function handleDeleteItem() {
-    if (!detail || !confirm(t(lang, "confirmDelete"))) return;
+    if (!detail) return;
+    const childCount = detail.children.length;
+    const msg =
+      childCount > 0
+        ? t(lang, "confirmMoveToTrashWithChildren")
+            .replace("{count}", String(childCount))
+            .replace("{days}", String(trashRetentionDays))
+        : t(lang, "confirmMoveToTrash").replace("{days}", String(trashRetentionDays));
+    if (!confirm(msg)) return;
     try {
       await apiFetch(`/api/items/${detail.item.id}`, { method: "DELETE" });
+      onToast(t(lang, "itemTrashedToast"));
       onChanged();
       onClose();
     } catch (err: any) {

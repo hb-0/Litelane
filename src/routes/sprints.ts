@@ -26,12 +26,12 @@ export async function listSprints(env: Env, who: Who, projectId: string): Promis
          SELECT ws.sprint_id, w.id, w.kind, w.status, w.estimate_hours, w.spent_hours, w.remaining_hours
            FROM work_item_sprints ws
            JOIN work_items w ON w.id = ws.item_id
-          WHERE w.project_id = ? AND w.kind != 'bug'
+          WHERE w.project_id = ? AND w.kind != 'bug' AND w.deleted_at IS NULL
          UNION ALL
          SELECT ws.sprint_id, b.id, b.kind, b.status, b.estimate_hours, b.spent_hours, b.remaining_hours
            FROM work_item_sprints ws
            JOIN work_items b ON b.parent_id = ws.item_id
-          WHERE b.project_id = ? AND b.kind = 'bug'
+          WHERE b.project_id = ? AND b.kind = 'bug' AND b.deleted_at IS NULL
        )
        SELECT s.*,
               COUNT(si.id) AS total_items,
@@ -155,13 +155,13 @@ export async function updateSprint(req: Request, env: Env, who: Who, sprintId: s
            SELECT ws.item_id, ?, ?
              FROM work_item_sprints ws
              JOIN work_items w ON w.id = ws.item_id
-            WHERE ws.sprint_id = ? AND w.kind != 'bug' AND w.status NOT IN ('done', 'closed')`,
+            WHERE ws.sprint_id = ? AND w.kind != 'bug' AND w.status NOT IN ('done', 'closed') AND w.deleted_at IS NULL`,
         ).bind(target.id, t, sprintId),
         env.DB.prepare(
           `UPDATE work_items
               SET updated_at = ?
             WHERE id IN (SELECT item_id FROM work_item_sprints WHERE sprint_id = ?)
-              AND kind != 'bug' AND status NOT IN ('done', 'closed')`,
+              AND kind != 'bug' AND status NOT IN ('done', 'closed') AND deleted_at IS NULL`,
         ).bind(t, sprintId),
       );
     } else if (body.unfinished_action === "backlog") {
@@ -171,14 +171,14 @@ export async function updateSprint(req: Request, env: Env, who: Who, sprintId: s
             WHERE sprint_id = ?
               AND item_id IN (
                 SELECT id FROM work_items
-                 WHERE project_id = ? AND kind != 'bug' AND status NOT IN ('done', 'closed')
+                 WHERE project_id = ? AND kind != 'bug' AND status NOT IN ('done', 'closed') AND deleted_at IS NULL
               )`,
         ).bind(sprintId, existing.project_id),
         env.DB.prepare(
           `UPDATE work_items
               SET sprint_id = (SELECT ws.sprint_id FROM work_item_sprints ws WHERE ws.item_id = work_items.id LIMIT 1),
                   updated_at = ?
-            WHERE project_id = ? AND sprint_id = ? AND kind != 'bug' AND status NOT IN ('done', 'closed')`,
+            WHERE project_id = ? AND sprint_id = ? AND kind != 'bug' AND status NOT IN ('done', 'closed') AND deleted_at IS NULL`,
         ).bind(t, existing.project_id, sprintId),
       );
     }
@@ -251,7 +251,7 @@ export async function getSprintBurndown(env: Env, who: Who, sprintId: string): P
     await env.DB.prepare(
       `SELECT DISTINCT w.id, w.status, w.estimate_hours, w.spent_hours, w.remaining_hours, w.created_at, w.closed_at
          FROM work_items w
-        WHERE w.project_id = ?
+        WHERE w.project_id = ? AND w.deleted_at IS NULL
           AND (
             (w.kind != 'bug' AND EXISTS (SELECT 1 FROM work_item_sprints ws WHERE ws.item_id = w.id AND ws.sprint_id = ?))
             OR (w.kind = 'bug' AND EXISTS (SELECT 1 FROM work_item_sprints ws WHERE ws.item_id = w.parent_id AND ws.sprint_id = ?))

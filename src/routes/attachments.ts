@@ -62,7 +62,7 @@ export async function uploadAttachment(req: Request, env: Env, who: Who, project
   if (size > singleLimit) fail("payload_too_large", "附件超过单文件大小上限");
 
   if (itemId) {
-    const item = await env.DB.prepare("SELECT id FROM work_items WHERE id = ? AND project_id = ?")
+    const item = await env.DB.prepare("SELECT id FROM work_items WHERE id = ? AND project_id = ? AND deleted_at IS NULL")
       .bind(itemId, projectId)
       .first();
     if (!item) fail("not_found", "工作项不存在");
@@ -122,7 +122,11 @@ export async function uploadAttachment(req: Request, env: Env, who: Who, project
 export async function downloadAttachment(req: Request, env: Env, who: Who, attId: string): Promise<Response> {
   if (!env.ATTACHMENTS) fail("internal", "不支持的存储后端配置");
   const row = await env.DB.prepare(
-    "SELECT id, project_id, filename, content_type, size_bytes, storage_key FROM attachments WHERE id = ? AND deleted_at IS NULL",
+    `SELECT a.id, a.project_id, a.filename, a.content_type, a.size_bytes, a.storage_key
+       FROM attachments a
+       JOIN projects p ON p.id = a.project_id
+       LEFT JOIN work_items w ON w.id = a.item_id
+      WHERE a.id = ? AND a.deleted_at IS NULL AND p.deleted_at IS NULL AND (a.item_id IS NULL OR w.deleted_at IS NULL)`,
   )
     .bind(attId)
     .first<{

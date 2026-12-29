@@ -652,7 +652,9 @@ export async function listNotifications(req: Request, env: Env, who: Who): Promi
   const unreadOnly = url.searchParams.get("unread_only") === "1" || url.searchParams.get("unread_only") === "true";
   const limit = Math.min(50, Math.max(1, Number(url.searchParams.get("limit") ?? 30) || 30));
 
-  const where = unreadOnly ? "n.user_id = ? AND n.read_at IS NULL" : "n.user_id = ?";
+  const where = unreadOnly
+    ? "n.user_id = ? AND n.read_at IS NULL AND p.deleted_at IS NULL AND w.deleted_at IS NULL"
+    : "n.user_id = ? AND p.deleted_at IS NULL AND w.deleted_at IS NULL";
   const [rowsRes, unreadRow] = await Promise.all([
     env.DB.prepare(
       `SELECT n.id, n.project_id, p.key AS project_key, p.name AS project_name,
@@ -669,7 +671,13 @@ export async function listNotifications(req: Request, env: Env, who: Who): Promi
     )
       .bind(who.user, limit)
       .all(),
-    env.DB.prepare("SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read_at IS NULL")
+    env.DB.prepare(
+      `SELECT COUNT(*) AS n
+         FROM notifications n
+         JOIN projects p ON p.id = n.project_id
+         JOIN work_items w ON w.id = n.item_id
+        WHERE n.user_id = ? AND n.read_at IS NULL AND p.deleted_at IS NULL AND w.deleted_at IS NULL`,
+    )
       .bind(who.user)
       .first<{ n: number }>(),
   ]);
@@ -695,7 +703,13 @@ export async function markNotificationsRead(req: Request, env: Env, who: Who): P
     fail("bad_request", "请指定要标为已读的通知");
   }
 
-  const unreadRow = await env.DB.prepare("SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read_at IS NULL")
+  const unreadRow = await env.DB.prepare(
+    `SELECT COUNT(*) AS n
+       FROM notifications n
+       JOIN projects p ON p.id = n.project_id
+       JOIN work_items w ON w.id = n.item_id
+      WHERE n.user_id = ? AND n.read_at IS NULL AND p.deleted_at IS NULL AND w.deleted_at IS NULL`,
+  )
     .bind(who.user)
     .first<{ n: number }>();
   return json({ ok: true, unread_count: Number(unreadRow?.n ?? 0) });
@@ -703,7 +717,7 @@ export async function markNotificationsRead(req: Request, env: Env, who: Who): P
 
 /** Daily scheduled cleanup of read notifications older than 90 days. */
 export async function cleanupOldNotifications(env: Env): Promise<void> {
-  const cutoff = now() - 90 * 24 * 60 * 60;
+  const cutoff = now() - 90 * 24 * 60 * 60 * 1000;
   await env.DB.prepare("DELETE FROM notifications WHERE read_at IS NOT NULL AND created_at < ?")
     .bind(cutoff)
     .run();

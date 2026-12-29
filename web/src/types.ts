@@ -24,6 +24,7 @@ export interface SystemStatus {
   storage_backend: "r2" | "s3" | "do";
   max_attachment_bytes: number;
   max_storage_bytes: number;
+  trash_retention_days?: number;
 }
 
 export interface User {
@@ -535,6 +536,42 @@ export interface BugStatsData {
   by_priority: { key: string; total: number; open: number }[];
   by_resolution: { key: string; count: number }[];
   by_module?: { module_id: string | null; name: string | null; total: number; open: number; closed: number }[];
+}
+
+export interface TrashedWorkItem {
+  id: string;
+  project_id: string;
+  project_key: string;
+  seq: number;
+  kind: ItemKind;
+  title: string;
+  status: string;
+  priority: Priority;
+  parent_id: string | null;
+  reporter_id: string;
+  reporter_username: string;
+  reporter_name: string;
+  deleted_at: number;
+  deleted_by: string | null;
+  deleted_by_username: string | null;
+  deleted_by_name: string | null;
+  attachment_count: number;
+  expires_at: number;
+}
+
+export interface TrashedProject {
+  id: string;
+  key: string;
+  name: string;
+  description: string;
+  status: "active" | "archived";
+  deleted_at: number;
+  deleted_by: string | null;
+  deleted_by_username: string | null;
+  deleted_by_name: string | null;
+  item_count: number;
+  attachment_count: number;
+  expires_at: number;
 }
 
 export const STATUSES_BY_KIND: Record<ItemKind, readonly string[]> = {

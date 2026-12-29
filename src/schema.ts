@@ -1,7 +1,7 @@
 // Idempotent D1 schema bootstrap executed once per isolate on first request.
 // Keeps self-hosted `cloudflare/workerd` containers and Wrangler deploys that skip
 // `wrangler d1 migrations apply` working out of the box.
-// Keep statements in sync with `migrations/0001_*.sql` through `migrations/0012_*.sql`.
+// Keep statements in sync with `migrations/0001_*.sql` through `migrations/0013_*.sql`.
 
 const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS users (
@@ -38,7 +38,9 @@ const SCHEMA_STATEMENTS = [
     submission_seq INTEGER NOT NULL DEFAULT 0,
     created_by TEXT NOT NULL REFERENCES users(id),
     created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    deleted_by TEXT REFERENCES users(id) ON DELETE SET NULL
   )`,
   `CREATE TABLE IF NOT EXISTS project_members (
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -104,6 +106,8 @@ const SCHEMA_STATEMENTS = [
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     closed_at INTEGER,
+    deleted_at INTEGER,
+    deleted_by TEXT REFERENCES users(id) ON DELETE SET NULL,
     UNIQUE (project_id, seq)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_items_project_kind_status ON work_items(project_id, kind, status, updated_at)`,
@@ -283,7 +287,30 @@ const SCHEMA_STATEMENTS = [
     created_at INTEGER NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_api_tokens_user ON api_tokens(user_id, revoked_at, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS trash_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    retention_days INTEGER NOT NULL DEFAULT 30,
+    updated_at INTEGER NOT NULL
+  )`,
 ];
+
+async function ensureTrashColumns(db: D1Database): Promise<void> {
+  for (const table of ["projects", "work_items"] as const) {
+    const info = await db.prepare(`PRAGMA table_info(${table})`).all<{ name: string }>();
+    const cols = new Set(info.results.map((r) => r.name));
+    if (!cols.has("deleted_at")) {
+      await db.prepare(`ALTER TABLE ${table} ADD COLUMN deleted_at INTEGER`).run();
+    }
+    if (!cols.has("deleted_by")) {
+      await db.prepare(`ALTER TABLE ${table} ADD COLUMN deleted_by TEXT REFERENCES users(id) ON DELETE SET NULL`).run();
+    }
+  }
+  await db.batch([
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_projects_deleted_at ON projects(deleted_at)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_items_project_deleted ON work_items(project_id, deleted_at, updated_at)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_items_deleted_at ON work_items(deleted_at)"),
+  ]);
+}
 
 let schemaReady: Promise<void> | null = null;
 
@@ -291,7 +318,7 @@ export function ensureSchema(db: D1Database): Promise<void> {
   if (!schemaReady) {
     schemaReady = db
       .batch(SCHEMA_STATEMENTS.map((sql) => db.prepare(sql)))
-      .then(() => undefined)
+      .then(() => ensureTrashColumns(db))
       .catch((err) => {
         schemaReady = null;
         throw err;
