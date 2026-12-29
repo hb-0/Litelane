@@ -3,6 +3,7 @@ import { apiFetch } from "../api";
 import { t, tDynamic } from "../i18n";
 import type { Lang, NotificationKind, ProjectWebhook, WebhookProvider } from "../types";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { Select } from "./Select";
 
 const ALL_WEBHOOK_EVENTS: readonly NotificationKind[] = [
   "assigned",
@@ -214,18 +215,18 @@ export const WebhookManager: React.FC<Props> = ({ lang, scope, projectId, onToas
             </div>
             <div className="field">
               <label>{t(lang, "webhookProvider")}</label>
-              <select
-                className="select"
+              <Select
                 value={provider}
-                onChange={(e) => setProvider(e.target.value as WebhookProvider | "auto")}
-              >
-                <option value="auto">{t(lang, "provider_auto")}</option>
-                <option value="feishu">{t(lang, "provider_feishu")}</option>
-                <option value="wecom">{t(lang, "provider_wecom")}</option>
-                <option value="dingtalk">{t(lang, "provider_dingtalk")}</option>
-                <option value="slack">{t(lang, "provider_slack")}</option>
-                <option value="generic">{t(lang, "provider_generic")}</option>
-              </select>
+                onChange={(v) => setProvider(v as WebhookProvider | "auto")}
+                options={[
+                  { value: "auto", label: t(lang, "provider_auto") },
+                  { value: "feishu", label: t(lang, "provider_feishu") },
+                  { value: "wecom", label: t(lang, "provider_wecom") },
+                  { value: "dingtalk", label: t(lang, "provider_dingtalk") },
+                  { value: "slack", label: t(lang, "provider_slack") },
+                  { value: "generic", label: t(lang, "provider_generic") },
+                ]}
+              />
             </div>
           </div>
           <div className="field">

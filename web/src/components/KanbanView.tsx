@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { apiFetch } from "../api";
 import { t, tDynamic } from "../i18n";
+import { Select } from "./Select";
 import {
   statusToKanbanColumn,
   type ItemKind,
@@ -64,30 +65,47 @@ export const KanbanView: React.FC<Props> = ({
   return (
     <div className="kanban-view">
       <div className="filter-bar">
-        <select className="select select-inline" value={sprintFilter} onChange={(e) => onSprintFilterChange(e.target.value)}>
-          <option value="">{t(lang, "allSprints")}</option>
-          <option value="backlog">{t(lang, "backlog")}</option>
-          {sprints.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name} ({tDynamic(lang, "sprint", s.status)})
-            </option>
-          ))}
-        </select>
+        <Select
+          variant="inline"
+          clearable
+          value={sprintFilter}
+          onChange={onSprintFilterChange}
+          options={[
+            { value: "", label: t(lang, "allSprints") },
+            { value: "backlog", label: t(lang, "backlog") },
+            ...sprints.map((s) => ({
+              value: s.id,
+              label: s.name,
+              dot: s.status === "active" ? "var(--success)" : s.status === "planned" ? "var(--primary)" : "var(--muted)",
+              meta: tDynamic(lang, "sprint", s.status),
+            })),
+          ]}
+        />
 
-        <select className="select select-inline" value={kindFilter} onChange={(e) => setKindFilter(e.target.value as "" | ItemKind)}>
-          <option value="">{t(lang, "allTypes")}</option>
-          <option value="story">{t(lang, "kind_story")}</option>
-          <option value="task">{t(lang, "kind_task")}</option>
-          <option value="bug">{t(lang, "kind_bug")}</option>
-        </select>
+        <Select
+          variant="inline"
+          clearable
+          value={kindFilter}
+          onChange={(v) => setKindFilter(v as "" | ItemKind)}
+          options={[
+            { value: "", label: t(lang, "allTypes") },
+            { value: "story", label: t(lang, "kind_story"), dot: "var(--purple)" },
+            { value: "task", label: t(lang, "kind_task"), dot: "var(--primary)" },
+            { value: "bug", label: t(lang, "kind_bug"), dot: "var(--danger)" },
+          ]}
+        />
 
-        <select className="select select-inline" value={assigneeFilter} onChange={(e) => setAssigneeFilter(e.target.value)}>
-          <option value="">{t(lang, "allAssignees")}</option>
-          <option value="unassigned">{t(lang, "unassigned")}</option>
-          {members.map((m) => (
-            <option key={m.user_id} value={m.user_id}>{m.display_name || m.username}</option>
-          ))}
-        </select>
+        <Select
+          variant="inline"
+          clearable
+          value={assigneeFilter}
+          onChange={setAssigneeFilter}
+          options={[
+            { value: "", label: t(lang, "allAssignees") },
+            { value: "unassigned", label: t(lang, "unassigned") },
+            ...members.map((m) => ({ value: m.user_id, label: m.display_name || m.username })),
+          ]}
+        />
 
         {canEdit && <span className="muted" style={{ marginLeft: "auto" }}>{t(lang, "dragHint")}</span>}
       </div>

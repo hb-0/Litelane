@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { apiFetch } from "../api";
 import { t, tDynamic } from "../i18n";
 import type { Lang, SystemRole, User } from "../types";
+import { Select } from "./Select";
 
 interface Props {
   lang: Lang;
@@ -177,15 +178,17 @@ export const AdminUsersView: React.FC<Props> = ({ lang, me, onToast }) => {
                     {u.id === me.id ? (
                       <span className="badge badge-story">{tDynamic(lang, "role", u.role)}</span>
                     ) : (
-                      <select
-                        className="select select-inline"
+                      <Select
+                        variant="inline"
+                        size="sm"
                         value={u.role}
-                        onChange={(e) => void changeRole(u, e.target.value as SystemRole)}
-                      >
-                        <option value="member">{tDynamic(lang, "role", "member")}</option>
-                        <option value="project_admin">{tDynamic(lang, "role", "project_admin")}</option>
-                        <option value="admin">{tDynamic(lang, "role", "admin")}</option>
-                      </select>
+                        onChange={(v) => void changeRole(u, v as SystemRole)}
+                        options={[
+                          { value: "member", label: tDynamic(lang, "role", "member") },
+                          { value: "project_admin", label: tDynamic(lang, "role", "project_admin") },
+                          { value: "admin", label: tDynamic(lang, "role", "admin") },
+                        ]}
+                      />
                     )}
                   </td>
                   <td>
@@ -234,11 +237,15 @@ export const AdminUsersView: React.FC<Props> = ({ lang, me, onToast }) => {
                 </div>
                 <div className="field">
                   <label>{t(lang, "type")}</label>
-                  <select className="select" value={role} onChange={(e) => setRole(e.target.value as SystemRole)}>
-                    <option value="member">{tDynamic(lang, "role", "member")}</option>
-                    <option value="project_admin">{tDynamic(lang, "role", "project_admin")}</option>
-                    <option value="admin">{tDynamic(lang, "role", "admin")}</option>
-                  </select>
+                  <Select
+                    value={role}
+                    onChange={(v) => setRole(v as SystemRole)}
+                    options={[
+                      { value: "member", label: tDynamic(lang, "role", "member") },
+                      { value: "project_admin", label: tDynamic(lang, "role", "project_admin") },
+                      { value: "admin", label: tDynamic(lang, "role", "admin") },
+                    ]}
+                  />
                 </div>
               </div>
               <div className="row-2">

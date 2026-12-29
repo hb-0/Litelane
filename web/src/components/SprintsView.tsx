@@ -4,6 +4,7 @@ import { t, tDynamic } from "../i18n";
 import type { Lang, Sprint } from "../types";
 import { BurndownChart } from "./BurndownChart";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { Select } from "./Select";
 
 interface Props {
   lang: Lang;
@@ -264,11 +265,11 @@ export const SprintsView: React.FC<Props> = ({
                     <span>{t(lang, "moveToSprint")}</span>
                   </label>
                   {rolloverAction === "move" && (
-                    <select className="select" value={targetSprintId} onChange={(e) => setTargetSprintId(e.target.value)}>
-                      {openOthers.map((o) => (
-                        <option key={o.id} value={o.id}>{o.name}</option>
-                      ))}
-                    </select>
+                    <Select
+                      value={targetSprintId}
+                      onChange={setTargetSprintId}
+                      options={openOthers.map((o) => ({ value: o.id, label: o.name }))}
+                    />
                   )}
                 </div>
               )}

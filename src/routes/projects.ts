@@ -147,7 +147,7 @@ export async function createProject(req: Request, env: Env, who: Who): Promise<R
 
 export async function getProject(env: Env, who: Who, projectId: string): Promise<Response> {
   const { project, role } = await requireProjectAccess(env, projectId, who, "viewer");
-  const [membersRes, statsRow] = await Promise.all([
+  const [membersRes, statsRow, testCaseRow] = await Promise.all([
     env.DB.prepare(
       `SELECT pm.user_id, pm.role, pm.joined_at, u.username, u.display_name, u.disabled_at
          FROM project_members pm
@@ -169,6 +169,11 @@ export async function getProject(env: Env, who: Who, projectId: string): Promise
     )
       .bind(projectId)
       .first(),
+    env.DB.prepare(
+      `SELECT COUNT(*) AS cnt FROM test_cases WHERE project_id = ? AND deleted_at IS NULL`,
+    )
+      .bind(projectId)
+      .first<{ cnt: number }>(),
   ]);
 
   return json({
@@ -181,6 +186,7 @@ export async function getProject(env: Env, who: Who, projectId: string): Promise
       open_tasks: Number((statsRow as any)?.open_tasks ?? 0),
       total_bugs: Number((statsRow as any)?.total_bugs ?? 0),
       open_bugs: Number((statsRow as any)?.open_bugs ?? 0),
+      test_cases_count: Number(testCaseRow?.cnt ?? 0),
     },
   });
 }

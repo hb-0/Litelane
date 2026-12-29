@@ -57,6 +57,16 @@ export interface ProjectSummary {
   updated_at: number;
 }
 
+export interface ProjectStats {
+  total_stories: number;
+  open_stories: number;
+  total_tasks: number;
+  open_tasks: number;
+  total_bugs: number;
+  open_bugs: number;
+  test_cases_count: number;
+}
+
 export interface ProjectMember {
   user_id: string;
   username: string;

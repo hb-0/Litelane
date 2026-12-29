@@ -12,6 +12,7 @@ import { KanbanView } from "./components/KanbanView";
 import { labelChipStyle } from "./components/LabelPicker";
 import { NotificationBell } from "./components/NotificationBell";
 import { ProjectSettingsModal } from "./components/ProjectSettingsModal";
+import { Select } from "./components/Select";
 import { SprintsView } from "./components/SprintsView";
 import { TestsView } from "./components/TestsView";
 import { TrashView } from "./components/TrashView";
@@ -28,6 +29,7 @@ import {
   type ProjectLabel,
   type ProjectMember,
   type ProjectModule,
+  type ProjectStats,
   type ProjectSummary,
   type Sprint,
   type SystemStatus,
@@ -42,6 +44,76 @@ type NavPage =
   | { type: "project"; projectId: string };
 type SettingsTab = "users" | "storage" | "webhooks";
 type ProjectTab = "sprints" | "stories" | "tasks" | "bugs" | "kanban" | "tests";
+const NAV_CHEVRON = (
+  <svg className="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="m9 18 6-6-6-6" />
+  </svg>
+);
+
+const PROJECT_TAB_ICONS: Record<ProjectTab, React.ReactNode> = {
+  sprints: (
+    <svg className="seg-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </svg>
+  ),
+  stories: (
+    <svg className="seg-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="4" y="4" width="16" height="16" rx="2" />
+      <path d="M8 9h8M8 13h8M8 17h5" />
+    </svg>
+  ),
+  tasks: (
+    <svg className="seg-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" />
+      <path d="m8.5 12 2.5 2.5 4.5-5" />
+    </svg>
+  ),
+  bugs: (
+    <svg className="seg-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M9 9V7a3 3 0 0 1 6 0v2" />
+      <rect x="7" y="9" width="10" height="10" rx="5" />
+      <path d="M3 13h4M17 13h4M5 9l2.5 1.5M19 9l-2.5 1.5M5 17l2.5-1.5M19 17l-2.5-1.5" />
+    </svg>
+  ),
+  kanban: (
+    <svg className="seg-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="4" y="4" width="16" height="16" rx="2" />
+      <path d="M9 4v16M15 4v16" />
+    </svg>
+  ),
+  tests: (
+    <svg className="seg-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M9 3h6M10 3v6l-5 8a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-8V3" />
+      <path d="M8 14h8" />
+    </svg>
+  ),
+};
+
+const SETTINGS_TAB_ICONS: Record<SettingsTab, React.ReactNode> = {
+  users: (
+    <svg className="seg-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="9" cy="8" r="3.5" />
+      <path d="M3 20c0-3.2 2.7-5.5 6-5.5s6 2.3 6 5.5" />
+      <path d="M16 5.5a3 3 0 0 1 0 5M17.5 14.5c2 .5 3.5 2.2 3.5 4.5" />
+    </svg>
+  ),
+  storage: (
+    <svg className="seg-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <ellipse cx="12" cy="6" rx="8" ry="3" />
+      <path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6" />
+      <path d="M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6" />
+    </svg>
+  ),
+  webhooks: (
+    <svg className="seg-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M18 16.5a3.5 3.5 0 1 0-3-5.3L12 16" />
+      <path d="M6 16.5a3.5 3.5 0 1 0 3.5 3.5H15" />
+      <path d="M12 7.5a3.5 3.5 0 1 0-3 5.3L6 16.5" />
+    </svg>
+  ),
+};
+
 type AssignedKindTab = "all" | ItemKind | "bug_fix" | "bug_verify";
 
 function statusBadgeClass(status: string): string {
@@ -99,6 +171,7 @@ export const App: React.FC = () => {
   const [bugViewMode, setBugViewMode] = useState<"list" | "stats">("list");
   const [statsRefreshKey, setStatsRefreshKey] = useState(0);
   const [projectDetail, setProjectDetail] = useState<ProjectSummary | null>(null);
+  const [projectStats, setProjectStats] = useState<ProjectStats | null>(null);
   const [members, setMembers] = useState<ProjectMember[]>([]);
   const [sprints, setSprints] = useState<Sprint[]>([]);
   const [modules, setModules] = useState<ProjectModule[]>([]);
@@ -242,12 +315,13 @@ export const App: React.FC = () => {
 
   const loadProjectContext = useCallback(async (projectId: string) => {
     const [pRes, sRes, mRes, lRes] = await Promise.all([
-      apiFetch<{ project: ProjectSummary; members: ProjectMember[] }>(`/api/projects/${projectId}`),
+      apiFetch<{ project: ProjectSummary; members: ProjectMember[]; stats: ProjectStats }>(`/api/projects/${projectId}`),
       apiFetch<{ sprints: Sprint[] }>(`/api/projects/${projectId}/sprints`),
       apiFetch<{ modules: ProjectModule[] }>(`/api/projects/${projectId}/modules`),
       apiFetch<{ labels: ProjectLabel[] }>(`/api/projects/${projectId}/labels`),
     ]);
     setProjectDetail(pRes.project);
+    setProjectStats(pRes.stats);
     setMembers(pRes.members);
     setSprints(sRes.sprints);
     setModules(mRes.modules);
@@ -834,10 +908,11 @@ export const App: React.FC = () => {
         <button
           type="button"
           className={`nav-item ${page.type === "dashboard" ? "active" : ""}`}
+          aria-current={page.type === "dashboard" ? "page" : undefined}
           onClick={() => setPage({ type: "dashboard" })}
         >
           <span className="nav-item-label">
-            <svg className="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <svg className="nav-ico nav-ico-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <rect x="3" y="3" width="7" height="7" rx="1.5" />
               <rect x="14" y="3" width="7" height="7" rx="1.5" />
               <rect x="3" y="14" width="7" height="7" rx="1.5" />
@@ -845,11 +920,14 @@ export const App: React.FC = () => {
             </svg>
             <span>{t(lang, "dashboard")}</span>
           </span>
-          {(dashboard?.counts.pending_verify_bugs ?? 0) > 0 && (
-            <span className="nav-badge-warn" title={t(lang, "myPendingVerifyBugs")}>
-              {dashboard!.counts.pending_verify_bugs}
-            </span>
-          )}
+          <span className="nav-item-tail">
+            {(dashboard?.counts.pending_verify_bugs ?? 0) > 0 && (
+              <span className="nav-badge-warn" title={t(lang, "myPendingVerifyBugs")}>
+                {dashboard!.counts.pending_verify_bugs}
+              </span>
+            )}
+            {NAV_CHEVRON}
+          </span>
         </button>
 
         <div className="nav-section">
@@ -862,6 +940,7 @@ export const App: React.FC = () => {
           <button
             key={p.id}
             className={`nav-item ${page.type === "project" && page.projectId === p.id ? "active" : ""}`}
+            aria-current={page.type === "project" && page.projectId === p.id ? "page" : undefined}
             onClick={() => {
               if (page.type !== "project" || page.projectId !== p.id) {
                 itemsReqIdRef.current += 1;
@@ -886,7 +965,10 @@ export const App: React.FC = () => {
               <span className="nav-proj-dot" aria-hidden="true" />
               <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.name}</span>
             </span>
-            <span className="nav-key">{p.key}</span>
+            <span className="nav-item-tail">
+              <span className="nav-key">{p.key}</span>
+              {NAV_CHEVRON}
+            </span>
           </button>
         ))}
         </div>
@@ -896,6 +978,7 @@ export const App: React.FC = () => {
             <button
               type="button"
               className={`nav-item ${page.type === "trash" ? "active" : ""}`}
+              aria-current={page.type === "trash" ? "page" : undefined}
               onClick={() => setPage({ type: "trash" })}
             >
               <span className="nav-item-label">
@@ -906,11 +989,13 @@ export const App: React.FC = () => {
                 </svg>
                 <span>{t(lang, "trash")}</span>
               </span>
+              {NAV_CHEVRON}
             </button>
             {me.role === "admin" && (
               <button
                 type="button"
                 className={`nav-item ${page.type === "settings" ? "active" : ""}`}
+                aria-current={page.type === "settings" ? "page" : undefined}
                 onClick={() => setPage({ type: "settings" })}
               >
                 <span className="nav-item-label">
@@ -920,6 +1005,7 @@ export const App: React.FC = () => {
                   </svg>
                   <span>{t(lang, "systemSettings")}</span>
                 </span>
+                {NAV_CHEVRON}
               </button>
             )}
           </div>
@@ -1296,19 +1382,17 @@ export const App: React.FC = () => {
                 />
               </div>
             </div>
-            <div className="content">
-              <TrashView
-                lang={lang}
-                isAdmin={me.role === "admin"}
-                projects={projects}
-                initialRetentionDays={status?.trash_retention_days ?? 30}
-                onChanged={() => void loadProjects()}
-                onRetentionChanged={(days) =>
-                  setStatus((prev) => (prev ? { ...prev, trash_retention_days: days } : prev))
-                }
-                onToast={showToast}
-              />
-            </div>
+            <TrashView
+              lang={lang}
+              isAdmin={me.role === "admin"}
+              projects={projects}
+              initialRetentionDays={status?.trash_retention_days ?? 30}
+              onChanged={() => void loadProjects()}
+              onRetentionChanged={(days) =>
+                setStatus((prev) => (prev ? { ...prev, trash_retention_days: days } : prev))
+              }
+              onToast={showToast}
+            />
           </>
         )}
 
@@ -1326,21 +1410,27 @@ export const App: React.FC = () => {
                 />
               </div>
             </div>
-            <div className="tabs">
-              {([
-                { key: "users", label: t(lang, "memberAdmin") },
-                { key: "storage", label: t(lang, "storageAdmin") },
-                { key: "webhooks", label: t(lang, "webhookAdmin") },
-              ] as { key: SettingsTab; label: string }[]).map((tb) => (
-                <button
-                  key={tb.key}
-                  className={`tab ${settingsTab === tb.key ? "active" : ""}`}
-                  onClick={() => setSettingsTab(tb.key)}
-                >
-                  {tb.label}
-                </button>
-              ))}
-            </div>
+            <nav className="seg-tabs-bar" aria-label={t(lang, "systemSettings")}>
+              <div className="seg-tabs" role="tablist">
+                {([
+                  { key: "users", label: t(lang, "memberAdmin") },
+                  { key: "storage", label: t(lang, "storageAdmin") },
+                  { key: "webhooks", label: t(lang, "webhookAdmin") },
+                ] as { key: SettingsTab; label: string }[]).map((tb) => (
+                  <button
+                    key={tb.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={settingsTab === tb.key}
+                    className={`seg-tab ${settingsTab === tb.key ? "active" : ""}`}
+                    onClick={() => setSettingsTab(tb.key)}
+                  >
+                    {SETTINGS_TAB_ICONS[tb.key]}
+                    <span>{tb.label}</span>
+                  </button>
+                ))}
+              </div>
+            </nav>
             <div className="content">
               {settingsTab === "users" && <AdminUsersView lang={lang} me={me} onToast={showToast} />}
               {settingsTab === "storage" && (
@@ -1405,39 +1495,101 @@ export const App: React.FC = () => {
               </div>
             </div>
 
-            <div className="tabs">
-              {([
-                "sprints",
-                "stories",
-                "tasks",
-                "bugs",
-                "kanban",
-                ...(testsEnabled ? (["tests"] as ProjectTab[]) : []),
-              ] as ProjectTab[]).map((tb) => (
-                <button
-                  key={tb}
-                  className={`tab ${tab === tb ? "active" : ""}`}
-                  onClick={() => {
-                    if (tb === tab) return;
-                    itemsReqIdRef.current += 1;
-                    const needsItems = tb !== "sprints" && tb !== "tests";
-                    setTab(tb);
-                    setReporterFilter("");
-                    if (needsItems) {
-                      setItems([]);
-                      setSelectedIds([]);
-                      setLastClickedIdx(null);
-                      setItemsLoading(true);
-                    } else {
-                      setItemsLoading(false);
-                    }
-                    if (tb !== "kanban" && tb !== "sprints" && tb !== "tests") setStatusFilter("open");
-                  }}
-                >
-                  {t(lang, tb)}
-                </button>
-              ))}
-            </div>
+            <nav className="seg-tabs-bar" aria-label={lang === "zh" ? "项目视图" : "Project views"}>
+              <div className="seg-tabs" role="tablist">
+                {([
+                  "sprints",
+                  "stories",
+                  "tasks",
+                  "bugs",
+                  "kanban",
+                  ...(testsEnabled ? (["tests"] as ProjectTab[]) : []),
+                ] as ProjectTab[]).map((tb) => {
+                  const badge =
+                    tb === "sprints"
+                      ? sprints.length
+                      : tb === "stories"
+                        ? projectStats?.open_stories
+                        : tb === "tasks"
+                          ? projectStats?.open_tasks
+                          : tb === "bugs"
+                            ? projectStats?.open_bugs
+                            : tb === "tests"
+                              ? projectStats?.test_cases_count
+                              : undefined;
+                  const isDangerBadge = tb === "bugs" && typeof badge === "number" && badge > 0;
+                  return (
+                    <button
+                      key={tb}
+                      type="button"
+                      role="tab"
+                      aria-selected={tab === tb}
+                      className={`seg-tab ${tab === tb ? "active" : ""}`}
+                      onClick={() => {
+                        if (tb === tab) return;
+                        itemsReqIdRef.current += 1;
+                        const needsItems = tb !== "sprints" && tb !== "tests";
+                        setTab(tb);
+                        setReporterFilter("");
+                        if (needsItems) {
+                          setItems([]);
+                          setSelectedIds([]);
+                          setLastClickedIdx(null);
+                          setItemsLoading(true);
+                        } else {
+                          setItemsLoading(false);
+                        }
+                        if (tb !== "kanban" && tb !== "sprints" && tb !== "tests") setStatusFilter("open");
+                      }}
+                    >
+                      {PROJECT_TAB_ICONS[tb]}
+                      <span>{t(lang, tb)}</span>
+                      {badge !== undefined && (
+                        <span className={`seg-tab-badge${isDangerBadge ? " seg-tab-badge-danger" : ""}`}>
+                          {badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+              {(() => {
+                const activeSprint = sprints.find((s) => s.status === "active");
+                if (!activeSprint) return null;
+                let remainText = "";
+                if (activeSprint.end_date) {
+                  const [y, m, d] = activeSprint.end_date.split("-").map(Number);
+                  if (y && m && d) {
+                    const today = new Date();
+                    const todayMs = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+                    const endMs = Date.UTC(y, m - 1, d);
+                    const days = Math.round((endMs - todayMs) / 86_400_000);
+                    remainText =
+                      days > 0
+                        ? lang === "zh"
+                          ? ` · 剩余 ${days} 天`
+                          : ` · ${days}d left`
+                        : days === 0
+                          ? lang === "zh"
+                            ? " · 今日到期"
+                            : " · Due today"
+                          : lang === "zh"
+                            ? ` · 逾期 ${Math.abs(days)} 天`
+                            : ` · Overdue ${Math.abs(days)}d`;
+                  }
+                }
+                return (
+                  <div className="seg-tabs-meta">
+                    <span className="seg-tabs-meta-dot" aria-hidden="true" />
+                    <span>
+                      {lang === "zh" ? "当前迭代：" : "Active sprint: "}
+                      <strong>{activeSprint.name}</strong>
+                      {remainText}
+                    </span>
+                  </div>
+                );
+              })()}
+            </nav>
 
             <div className="content">
               {globalError && <div className="error-banner">{globalError}</div>}
@@ -1581,13 +1733,22 @@ export const App: React.FC = () => {
                           </button>
                         </div>
                       ) : (
-                        <select className="select select-inline" value={sprintFilter} onChange={(e) => setSprintFilter(e.target.value)}>
-                          <option value="">{t(lang, "allSprints")}</option>
-                          <option value="backlog">{t(lang, "backlog")}</option>
-                          {sprints.map((s) => (
-                            <option key={s.id} value={s.id}>{s.name}</option>
-                          ))}
-                        </select>
+                        <Select
+                          variant="inline"
+                          clearable
+                          value={sprintFilter}
+                          onChange={setSprintFilter}
+                          options={[
+                            { value: "", label: t(lang, "allSprints") },
+                            { value: "backlog", label: t(lang, "backlog") },
+                            ...sprints.map((s) => ({
+                              value: s.id,
+                              label: s.name,
+                              dot: s.status === "active" ? "var(--success)" : s.status === "planned" ? "var(--primary)" : "var(--muted)",
+                              meta: tDynamic(lang, "sprint", s.status),
+                            })),
+                          ]}
+                        />
                       )}
                       <div className="pill-tabs">
                         <button
@@ -1616,63 +1777,144 @@ export const App: React.FC = () => {
                         onChange={(e) => setSearchQ(e.target.value)}
                         placeholder={t(lang, "searchPlaceholder")}
                       />
-                      <select className="select select-inline" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-                        <option value="">{t(lang, "allStatuses")}</option>
-                        <option value="open">{t(lang, "status_open")}</option>
-                        <option value="closed_all">{t(lang, "status_closed_all")}</option>
-                        {STATUSES_BY_KIND[listKind].map((st) => (
-                          <option key={st} value={st}>{tDynamic(lang, "status", st)}</option>
-                        ))}
-                      </select>
-                      <select className="select select-inline" value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)}>
-                        <option value="">{t(lang, "allPriorities")}</option>
-                        {(["p0", "p1", "p2", "p3"] as Priority[]).map((p) => (
-                          <option key={p} value={p}>{tDynamic(lang, "priority", p)}</option>
-                        ))}
-                      </select>
-                      <select className="select select-inline" value={sprintFilter} onChange={(e) => setSprintFilter(e.target.value)}>
-                        <option value="">{t(lang, "allSprints")}</option>
-                        <option value="backlog">{t(lang, "backlog")}</option>
-                        {sprints.map((s) => (
-                          <option key={s.id} value={s.id}>{s.name}</option>
-                        ))}
-                      </select>
+                      <Select
+                        variant="inline"
+                        clearable
+                        defaultValue="open"
+                        value={statusFilter}
+                        onChange={setStatusFilter}
+                        icon={
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <circle cx="12" cy="12" r="9" />
+                            <circle cx="12" cy="12" r="3" />
+                          </svg>
+                        }
+                        options={[
+                          { value: "", label: t(lang, "allStatuses") },
+                          { value: "open", label: t(lang, "status_open") },
+                          { value: "closed_all", label: t(lang, "status_closed_all") },
+                          ...STATUSES_BY_KIND[listKind].map((st) => ({
+                            value: st,
+                            label: tDynamic(lang, "status", st),
+                            dot:
+                              st === "done" || st === "closed" || st === "resolved"
+                                ? "var(--success)"
+                                : st === "in_progress"
+                                  ? "var(--primary)"
+                                  : st === "in_review"
+                                    ? "var(--warn)"
+                                    : "var(--muted)",
+                          })),
+                        ]}
+                      />
+                      <Select
+                        variant="inline"
+                        clearable
+                        filterLabel={t(lang, "priority")}
+                        value={priorityFilter}
+                        onChange={setPriorityFilter}
+                        icon={
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
+                            <line x1="4" y1="22" x2="4" y2="15" />
+                          </svg>
+                        }
+                        options={[
+                          { value: "", label: t(lang, "allPriorities") },
+                          ...(["p0", "p1", "p2", "p3"] as Priority[]).map((p) => ({
+                            value: p,
+                            label: tDynamic(lang, "priority", p),
+                            dot: p === "p0" ? "var(--danger)" : p === "p1" ? "var(--warn)" : p === "p2" ? "var(--primary)" : "var(--muted)",
+                          })),
+                        ]}
+                      />
+                      <Select
+                        variant="inline"
+                        clearable
+                        value={sprintFilter}
+                        onChange={setSprintFilter}
+                        searchPlaceholder={lang === "zh" ? "搜索迭代名称..." : "Search sprints..."}
+                        icon={
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <circle cx="12" cy="12" r="9" />
+                            <path d="M12 7v5l3 2" />
+                          </svg>
+                        }
+                        options={[
+                          { value: "", label: t(lang, "allSprints") },
+                          { value: "backlog", label: t(lang, "backlog") },
+                          ...sprints.map((s) => ({
+                            value: s.id,
+                            label: s.name,
+                            dot: s.status === "active" ? "var(--success)" : s.status === "planned" ? "var(--primary)" : "var(--muted)",
+                            meta: tDynamic(lang, "sprint", s.status),
+                          })),
+                        ]}
+                      />
                       {modules.length > 0 && (
-                        <select className="select select-inline" value={moduleFilter} onChange={(e) => setModuleFilter(e.target.value)}>
-                          <option value="">{t(lang, "allModules")}</option>
-                          <option value="none">{t(lang, "noModule")}</option>
-                          {modules.map((m) => (
-                            <option key={m.id} value={m.id}>{m.name}</option>
-                          ))}
-                        </select>
+                        <Select
+                          variant="inline"
+                          clearable
+                          value={moduleFilter}
+                          onChange={setModuleFilter}
+                          options={[
+                            { value: "", label: t(lang, "allModules") },
+                            { value: "none", label: t(lang, "noModule") },
+                            ...modules.map((m) => ({ value: m.id, label: m.name })),
+                          ]}
+                        />
                       )}
                       {labels.length > 0 && (
-                        <select className="select select-inline" value={labelFilter} onChange={(e) => setLabelFilter(e.target.value)}>
-                          <option value="">{t(lang, "allLabels")}</option>
-                          {labels.map((l) => (
-                            <option key={l.id} value={l.id}>{l.name}</option>
-                          ))}
-                        </select>
+                        <Select
+                          variant="inline"
+                          clearable
+                          value={labelFilter}
+                          onChange={setLabelFilter}
+                          options={[
+                            { value: "", label: t(lang, "allLabels") },
+                            ...labels.map((l) => ({ value: l.id, label: l.name, dot: l.color })),
+                          ]}
+                        />
                       )}
-                      <select className="select select-inline" value={assigneeFilter} onChange={(e) => setAssigneeFilter(e.target.value)}>
-                        <option value="">{t(lang, "allAssignees")}</option>
-                        <option value={me.id}>{t(lang, "onlyAssignedToMe")}</option>
-                        <option value="unassigned">{t(lang, "unassigned")}</option>
-                        {members
-                          .filter((m) => m.user_id !== me.id)
-                          .map((m) => (
-                            <option key={m.user_id} value={m.user_id}>{m.display_name || m.username}</option>
-                          ))}
-                      </select>
-                      <select className="select select-inline" value={reporterFilter} onChange={(e) => setReporterFilter(e.target.value)}>
-                        <option value="">{t(lang, "allReporters")}</option>
-                        <option value={me.id}>{t(lang, "onlyMyReported")}</option>
-                        {members
-                          .filter((m) => m.user_id !== me.id)
-                          .map((m) => (
-                            <option key={m.user_id} value={m.user_id}>{m.display_name || m.username}</option>
-                          ))}
-                      </select>
+                      <Select
+                        variant="inline"
+                        clearable
+                        value={assigneeFilter}
+                        onChange={setAssigneeFilter}
+                        icon={
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <circle cx="12" cy="8" r="4" />
+                            <path d="M4 20c0-3.8 3.6-6 8-6s8 2.2 8 6" />
+                          </svg>
+                        }
+                        options={[
+                          { value: "", label: t(lang, "allAssignees") },
+                          { value: me.id, label: t(lang, "onlyAssignedToMe") },
+                          { value: "unassigned", label: t(lang, "unassigned") },
+                          ...members
+                            .filter((m) => m.user_id !== me.id)
+                            .map((m) => ({ value: m.user_id, label: m.display_name || m.username })),
+                        ]}
+                      />
+                      <Select
+                        variant="inline"
+                        clearable
+                        value={reporterFilter}
+                        onChange={setReporterFilter}
+                        icon={
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M12 20h9" />
+                            <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />
+                          </svg>
+                        }
+                        options={[
+                          { value: "", label: t(lang, "allReporters") },
+                          { value: me.id, label: t(lang, "onlyMyReported") },
+                          ...members
+                            .filter((m) => m.user_id !== me.id)
+                            .map((m) => ({ value: m.user_id, label: m.display_name || m.username })),
+                        ]}
+                      />
                       <div style={{ display: "flex", alignItems: "center", gap: 6, marginLeft: "auto" }}>
                         <button type="button" className="btn btn-sm" onClick={() => void handleExportCsv()}>
                           {t(lang, "exportCsv")}
@@ -1917,57 +2159,95 @@ export const App: React.FC = () => {
                       <strong style={{ whiteSpace: "nowrap" }}>
                         {t(lang, "batchSelectedPrefix")} {selectedIds.length} {t(lang, "batchSelectedSuffix")}
                       </strong>
-                      <select className="select select-inline" value={batchStatus} onChange={(e) => setBatchStatus(e.target.value)}>
-                        <option value="">{t(lang, "batchSetStatus")}</option>
-                        {STATUSES_BY_KIND[listKind].map((st) => (
-                          <option key={st} value={st}>{tDynamic(lang, "status", st)}</option>
-                        ))}
-                      </select>
-                      <select className="select select-inline" value={batchAssignee} onChange={(e) => setBatchAssignee(e.target.value)}>
-                        <option value="">{t(lang, "batchSetAssignee")}</option>
-                        <option value="__unassigned">{t(lang, "unassigned")}</option>
-                        {members.map((m) => (
-                          <option key={m.user_id} value={m.user_id}>{m.display_name || m.username}</option>
-                        ))}
-                      </select>
-                      <select className="select select-inline" value={batchPriority} onChange={(e) => setBatchPriority(e.target.value)}>
-                        <option value="">{t(lang, "batchSetPriority")}</option>
-                        {(["p0", "p1", "p2", "p3"] as Priority[]).map((p) => (
-                          <option key={p} value={p}>{tDynamic(lang, "priority", p)}</option>
-                        ))}
-                      </select>
+                      <Select
+                        variant="inline"
+                        size="sm"
+                        value={batchStatus}
+                        onChange={setBatchStatus}
+                        options={[
+                          { value: "", label: t(lang, "batchSetStatus") },
+                          ...STATUSES_BY_KIND[listKind].map((st) => ({
+                            value: st,
+                            label: tDynamic(lang, "status", st),
+                          })),
+                        ]}
+                      />
+                      <Select
+                        variant="inline"
+                        size="sm"
+                        value={batchAssignee}
+                        onChange={setBatchAssignee}
+                        options={[
+                          { value: "", label: t(lang, "batchSetAssignee") },
+                          { value: "__unassigned", label: t(lang, "unassigned") },
+                          ...members.map((m) => ({ value: m.user_id, label: m.display_name || m.username })),
+                        ]}
+                      />
+                      <Select
+                        variant="inline"
+                        size="sm"
+                        value={batchPriority}
+                        onChange={setBatchPriority}
+                        options={[
+                          { value: "", label: t(lang, "batchSetPriority") },
+                          ...(["p0", "p1", "p2", "p3"] as Priority[]).map((p) => ({
+                            value: p,
+                            label: tDynamic(lang, "priority", p),
+                            dot: p === "p0" ? "var(--danger)" : p === "p1" ? "var(--warn)" : p === "p2" ? "var(--primary)" : "var(--muted)",
+                          })),
+                        ]}
+                      />
                       {modules.length > 0 && (
-                        <select className="select select-inline" value={batchModule} onChange={(e) => setBatchModule(e.target.value)}>
-                          <option value="">{t(lang, "batchSetModule")}</option>
-                          <option value="__none">{t(lang, "noModule")}</option>
-                          {modules.map((m) => (
-                            <option key={m.id} value={m.id}>{m.name}</option>
-                          ))}
-                        </select>
+                        <Select
+                          variant="inline"
+                          size="sm"
+                          value={batchModule}
+                          onChange={setBatchModule}
+                          options={[
+                            { value: "", label: t(lang, "batchSetModule") },
+                            { value: "__none", label: t(lang, "noModule") },
+                            ...modules.map((m) => ({ value: m.id, label: m.name })),
+                          ]}
+                        />
                       )}
                       {labels.length > 0 && (
                         <>
-                          <select className="select select-inline" value={batchAddLabel} onChange={(e) => setBatchAddLabel(e.target.value)}>
-                            <option value="">{t(lang, "batchAddLabel")}</option>
-                            {labels.map((l) => (
-                              <option key={l.id} value={l.id}>{l.name}</option>
-                            ))}
-                          </select>
-                          <select className="select select-inline" value={batchRemoveLabel} onChange={(e) => setBatchRemoveLabel(e.target.value)}>
-                            <option value="">{t(lang, "batchRemoveLabel")}</option>
-                            {labels.map((l) => (
-                              <option key={l.id} value={l.id}>{l.name}</option>
-                            ))}
-                          </select>
+                          <Select
+                            variant="inline"
+                            size="sm"
+                            value={batchAddLabel}
+                            onChange={setBatchAddLabel}
+                            options={[
+                              { value: "", label: t(lang, "batchAddLabel") },
+                              ...labels.map((l) => ({ value: l.id, label: l.name, dot: l.color })),
+                            ]}
+                          />
+                          <Select
+                            variant="inline"
+                            size="sm"
+                            value={batchRemoveLabel}
+                            onChange={setBatchRemoveLabel}
+                            options={[
+                              { value: "", label: t(lang, "batchRemoveLabel") },
+                              ...labels.map((l) => ({ value: l.id, label: l.name, dot: l.color })),
+                            ]}
+                          />
                         </>
                       )}
                       {listKind !== "bug" && sprints.length > 0 && (
-                        <select className="select select-inline" value={batchAddSprint} onChange={(e) => setBatchAddSprint(e.target.value)}>
-                          <option value="">{t(lang, "batchAddSprint")}</option>
-                          {sprints.filter((s) => s.status !== "closed").map((s) => (
-                            <option key={s.id} value={s.id}>{s.name}</option>
-                          ))}
-                        </select>
+                        <Select
+                          variant="inline"
+                          size="sm"
+                          value={batchAddSprint}
+                          onChange={setBatchAddSprint}
+                          options={[
+                            { value: "", label: t(lang, "batchAddSprint") },
+                            ...sprints.filter((s) => s.status !== "closed").map((s) => ({
+                              value: s.id,
+                              label: s.name,
+                            })),
+                          ]}
+                        />
                       )}
                       <button
                         type="button"
@@ -2098,6 +2378,7 @@ export const App: React.FC = () => {
             setActiveItemId(null);
             setCreateModal(null);
             setProjectDetail(null);
+            setProjectStats(null);
             setMembers([]);
             setSprints([]);
             setModules([]);

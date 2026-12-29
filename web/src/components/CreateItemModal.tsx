@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { apiFetch, uploadAttachmentFile } from "../api";
 import { t, tDynamic } from "../i18n";
+import { Select } from "./Select";
 import type {
   ItemKind,
   Lang,
@@ -176,11 +177,10 @@ export const CreateItemModal: React.FC<Props> = ({
           <div className="row-2">
             <div className="field">
               <label>{t(lang, "type")}</label>
-              <select
-                className="select"
+              <Select
                 value={kind}
-                onChange={(e) => {
-                  const nextKind = e.target.value as ItemKind;
+                onChange={(v) => {
+                  const nextKind = v as ItemKind;
                   setKind(nextKind);
                   if (nextKind === "story") {
                     setParent(null);
@@ -188,19 +188,24 @@ export const CreateItemModal: React.FC<Props> = ({
                     setParent(null);
                   }
                 }}
-              >
-                <option value="story">{t(lang, "kind_story")}</option>
-                <option value="task">{t(lang, "kind_task")}</option>
-                <option value="bug">{t(lang, "kind_bug")}</option>
-              </select>
+                options={[
+                  { value: "story", label: t(lang, "kind_story"), dot: "var(--purple)" },
+                  { value: "task", label: t(lang, "kind_task"), dot: "var(--primary)" },
+                  { value: "bug", label: t(lang, "kind_bug"), dot: "var(--danger)" },
+                ]}
+              />
             </div>
             <div className="field">
               <label>{t(lang, "priority")}</label>
-              <select className="select" value={priority} onChange={(e) => setPriority(e.target.value as Priority)}>
-                {(["p0", "p1", "p2", "p3"] as Priority[]).map((p) => (
-                  <option key={p} value={p}>{tDynamic(lang, "priority", p)}</option>
-                ))}
-              </select>
+              <Select
+                value={priority}
+                onChange={(v) => setPriority(v as Priority)}
+                options={(["p0", "p1", "p2", "p3"] as Priority[]).map((p) => ({
+                  value: p,
+                  label: tDynamic(lang, "priority", p),
+                  dot: p === "p0" ? "var(--danger)" : p === "p1" ? "var(--warn)" : p === "p2" ? "var(--primary)" : "var(--muted)",
+                }))}
+              />
             </div>
           </div>
 
@@ -268,12 +273,14 @@ export const CreateItemModal: React.FC<Props> = ({
             <div className="row-2">
               <div className="field">
                 <label>{t(lang, "module")}</label>
-                <select className="select" value={moduleId} onChange={(e) => setModuleId(e.target.value)}>
-                  <option value="">{t(lang, "noModule")}</option>
-                  {modules.map((m) => (
-                    <option key={m.id} value={m.id}>{m.name}</option>
-                  ))}
-                </select>
+                <Select
+                  value={moduleId}
+                  onChange={setModuleId}
+                  options={[
+                    { value: "", label: t(lang, "noModule") },
+                    ...modules.map((m) => ({ value: m.id, label: m.name })),
+                  ]}
+                />
               </div>
               <div className="field">
                 <label>{t(lang, "labels")}</label>
@@ -285,23 +292,29 @@ export const CreateItemModal: React.FC<Props> = ({
           <div className="row-2">
             <div className="field">
               <label>{t(lang, "assignee")}</label>
-              <select className="select" value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)}>
-                <option value="">{t(lang, "unassigned")}</option>
-                {members.map((m) => (
-                  <option key={m.user_id} value={m.user_id}>
-                    {m.display_name || m.username}
-                  </option>
-                ))}
-              </select>
+              <Select
+                value={assigneeId}
+                onChange={setAssigneeId}
+                options={[
+                  { value: "", label: t(lang, "unassigned") },
+                  ...members.map((m) => ({
+                    value: m.user_id,
+                    label: m.display_name || m.username,
+                  })),
+                ]}
+              />
             </div>
             {kind === "bug" ? (
               <div className="field">
                 <label>{t(lang, "severity")}</label>
-                <select className="select" value={severity} onChange={(e) => setSeverity(e.target.value as Severity)}>
-                  {(["blocker", "critical", "normal", "minor"] as Severity[]).map((sv) => (
-                    <option key={sv} value={sv}>{tDynamic(lang, "severity", sv)}</option>
-                  ))}
-                </select>
+                <Select
+                  value={severity}
+                  onChange={(v) => setSeverity(v as Severity)}
+                  options={(["blocker", "critical", "normal", "minor"] as Severity[]).map((sv) => ({
+                    value: sv,
+                    label: tDynamic(lang, "severity", sv),
+                  }))}
+                />
               </div>
             ) : (
               <div className="field">

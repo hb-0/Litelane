@@ -16,6 +16,7 @@ import type {
 } from "../types";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ParentPicker } from "./ParentPicker";
+import { Select } from "./Select";
 import { TestSubmissionsView } from "./TestSubmissionsView";
 
 export interface BugPrefillFromCase {
@@ -396,20 +397,32 @@ export const TestsView: React.FC<Props> = ({
               placeholder={t(lang, "caseSearchPlaceholder")}
             />
             {modules.length > 0 && (
-              <select className="select select-inline" value={moduleFilter} onChange={(e) => setModuleFilter(e.target.value)}>
-                <option value="">{t(lang, "allModules")}</option>
-                <option value="none">{t(lang, "noModule")}</option>
-                {modules.map((m) => (
-                  <option key={m.id} value={m.id}>{m.name}</option>
-                ))}
-              </select>
+              <Select
+                variant="inline"
+                clearable
+                value={moduleFilter}
+                onChange={setModuleFilter}
+                options={[
+                  { value: "", label: t(lang, "allModules") },
+                  { value: "none", label: t(lang, "noModule") },
+                  ...modules.map((m) => ({ value: m.id, label: m.name })),
+                ]}
+              />
             )}
-            <select className="select select-inline" value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)}>
-              <option value="">{t(lang, "allPriorities")}</option>
-              {(["p0", "p1", "p2", "p3"] as Priority[]).map((p) => (
-                <option key={p} value={p}>{tDynamic(lang, "priority", p)}</option>
-              ))}
-            </select>
+            <Select
+              variant="inline"
+              clearable
+              value={priorityFilter}
+              onChange={setPriorityFilter}
+              options={[
+                { value: "", label: t(lang, "allPriorities") },
+                ...(["p0", "p1", "p2", "p3"] as Priority[]).map((p) => ({
+                  value: p,
+                  label: tDynamic(lang, "priority", p),
+                  dot: p === "p0" ? "var(--danger)" : p === "p1" ? "var(--warn)" : p === "p2" ? "var(--primary)" : "var(--muted)",
+                })),
+              ]}
+            />
           </div>
 
           <div className="table-wrap">
@@ -487,18 +500,20 @@ export const TestsView: React.FC<Props> = ({
       {subTab === "runs" && (
         <>
           <div className="filter-bar" style={{ justifyContent: "space-between" }}>
-            <select
-              className="select select-inline"
+            <Select
+              variant="inline"
               value={selectedSprintId}
-              onChange={(e) => setSelectedSprintId(e.target.value)}
-            >
-              <option value="">{t(lang, "noSprintSelected")}</option>
-              {sprints.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name} ({tDynamic(lang, "sprint", s.status)})
-                </option>
-              ))}
-            </select>
+              onChange={setSelectedSprintId}
+              options={[
+                { value: "", label: t(lang, "noSprintSelected") },
+                ...sprints.map((s) => ({
+                  value: s.id,
+                  label: s.name,
+                  dot: s.status === "active" ? "var(--success)" : s.status === "planned" ? "var(--primary)" : "var(--muted)",
+                  meta: tDynamic(lang, "sprint", s.status),
+                })),
+              ]}
+            />
 
             {canEdit && selectedSprintId && (
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -729,20 +744,26 @@ export const TestsView: React.FC<Props> = ({
               <div className="row-2">
                 <div className="field">
                   <label>{t(lang, "priority")}</label>
-                  <select className="select" value={cPriority} onChange={(e) => setCPriority(e.target.value as Priority)}>
-                    {(["p0", "p1", "p2", "p3"] as Priority[]).map((p) => (
-                      <option key={p} value={p}>{tDynamic(lang, "priority", p)}</option>
-                    ))}
-                  </select>
+                  <Select
+                    value={cPriority}
+                    onChange={(v) => setCPriority(v as Priority)}
+                    options={(["p0", "p1", "p2", "p3"] as Priority[]).map((p) => ({
+                      value: p,
+                      label: tDynamic(lang, "priority", p),
+                      dot: p === "p0" ? "var(--danger)" : p === "p1" ? "var(--warn)" : p === "p2" ? "var(--primary)" : "var(--muted)",
+                    }))}
+                  />
                 </div>
                 <div className="field">
                   <label>{t(lang, "module")}</label>
-                  <select className="select" value={cModuleId} onChange={(e) => setCModuleId(e.target.value)}>
-                    <option value="">{t(lang, "noModule")}</option>
-                    {modules.map((m) => (
-                      <option key={m.id} value={m.id}>{m.name}</option>
-                    ))}
-                  </select>
+                  <Select
+                    value={cModuleId}
+                    onChange={setCModuleId}
+                    options={[
+                      { value: "", label: t(lang, "noModule") },
+                      ...modules.map((m) => ({ value: m.id, label: m.name })),
+                    ]}
+                  />
                 </div>
               </div>
               <div className="field">

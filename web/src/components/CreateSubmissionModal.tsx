@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { apiFetch } from "../api";
 import { t, tDynamic } from "../i18n";
+import { Select } from "./Select";
 import type { Lang, ProjectMember, Sprint, WorkItem } from "../types";
 
 interface Props {
@@ -117,21 +118,25 @@ export const CreateSubmissionModal: React.FC<Props> = ({
           <div className="row-2">
             <div className="field">
               <label>{t(lang, "submissionAssignee")}</label>
-              <select className="select" value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)}>
-                <option value="">{t(lang, "unassigned")}</option>
-                {members.map((m) => (
-                  <option key={m.user_id} value={m.user_id}>{m.display_name || m.username}</option>
-                ))}
-              </select>
+              <Select
+                value={assigneeId}
+                onChange={setAssigneeId}
+                options={[
+                  { value: "", label: t(lang, "unassigned") },
+                  ...members.map((m) => ({ value: m.user_id, label: m.display_name || m.username })),
+                ]}
+              />
             </div>
             <div className="field">
               <label>{t(lang, "sprint")}</label>
-              <select className="select" value={sprintId} onChange={(e) => setSprintId(e.target.value)}>
-                <option value="">{t(lang, "none")}</option>
-                {sprints.map((s) => (
-                  <option key={s.id} value={s.id}>{s.name}</option>
-                ))}
-              </select>
+              <Select
+                value={sprintId}
+                onChange={setSprintId}
+                options={[
+                  { value: "", label: t(lang, "none") },
+                  ...sprints.map((s) => ({ value: s.id, label: s.name })),
+                ]}
+              />
             </div>
           </div>
           <div className="field">

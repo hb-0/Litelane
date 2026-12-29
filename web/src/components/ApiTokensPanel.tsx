@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { apiFetch, formatTime } from "../api";
 import { t } from "../i18n";
 import type { Lang } from "../types";
+import { Select } from "./Select";
 
 interface ApiTokenItem {
   id: string;
@@ -118,17 +119,18 @@ export const ApiTokensPanel: React.FC<{ lang: Lang }> = ({ lang }) => {
           maxLength={64}
           required
         />
-        <select
-          className="select"
-          style={{ width: "auto", minWidth: 112 }}
+        <Select
+          variant="inline"
+          style={{ minWidth: 112 }}
           value={expiryDays}
-          onChange={(e) => setExpiryDays(e.target.value)}
-        >
-          <option value="0">{t(lang, "apiTokenNeverExpire")}</option>
-          <option value="30">{t(lang, "apiTokenDays30")}</option>
-          <option value="90">{t(lang, "apiTokenDays90")}</option>
-          <option value="365">{t(lang, "apiTokenDays365")}</option>
-        </select>
+          onChange={setExpiryDays}
+          options={[
+            { value: "0", label: t(lang, "apiTokenNeverExpire") },
+            { value: "30", label: t(lang, "apiTokenDays30") },
+            { value: "90", label: t(lang, "apiTokenDays90") },
+            { value: "365", label: t(lang, "apiTokenDays365") },
+          ]}
+        />
         <button type="submit" className="btn btn-primary btn-sm" disabled={creating || !name.trim()}>
           {t(lang, "apiTokenCreate")}
         </button>

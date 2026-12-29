@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { apiFetch, formatBytes, formatTime, uploadAttachmentFile } from "../api";
 import { t, tDynamic } from "../i18n";
 import { MarkdownView } from "../markdown";
+import { Select } from "./Select";
 import {
   STATUSES_BY_KIND,
   type ItemKind,
@@ -958,12 +959,10 @@ export const ItemDrawer: React.FC<Props> = ({
             <div className="drawer-side">
               <div className="field">
                 <label>{t(lang, "status")}</label>
-                <select
-                  className="select"
+                <Select
                   disabled={!canEditFields}
                   value={item.status}
-                  onChange={(e) => {
-                    const nextStatus = e.target.value;
+                  onChange={(nextStatus) => {
                     if (item.kind === "bug" && nextStatus === "resolved") {
                       openResolvePanel();
                       return;
@@ -974,82 +973,83 @@ export const ItemDrawer: React.FC<Props> = ({
                     }
                     void patchItem({ status: nextStatus });
                   }}
-                >
-                  {STATUSES_BY_KIND[item.kind].map((st) => (
-                    <option
-                      key={st}
-                      value={st}
-                      disabled={item.kind === "bug" && st === "closed" && !isVerifier && !isManager}
-                    >
-                      {tDynamic(lang, "status", st)}
-                    </option>
-                  ))}
-                </select>
+                  options={STATUSES_BY_KIND[item.kind].map((st) => ({
+                    value: st,
+                    label: tDynamic(lang, "status", st),
+                    disabled: item.kind === "bug" && st === "closed" && !isVerifier && !isManager,
+                    dot:
+                      st === "done" || st === "closed" || st === "resolved"
+                        ? "var(--success)"
+                        : st === "in_progress"
+                          ? "var(--primary)"
+                          : st === "in_review"
+                            ? "var(--warn)"
+                            : "var(--muted)",
+                  }))}
+                />
               </div>
 
               <div className="field">
                 <label>{t(lang, "priority")}</label>
-                <select
-                  className="select"
+                <Select
                   disabled={!canEditFields}
                   value={item.priority}
-                  onChange={(e) => patchItem({ priority: e.target.value as Priority })}
-                >
-                  {(["p0", "p1", "p2", "p3"] as Priority[]).map((p) => (
-                    <option key={p} value={p}>{tDynamic(lang, "priority", p)}</option>
-                  ))}
-                </select>
+                  onChange={(v) => patchItem({ priority: v as Priority })}
+                  options={(["p0", "p1", "p2", "p3"] as Priority[]).map((p) => ({
+                    value: p,
+                    label: tDynamic(lang, "priority", p),
+                    dot: p === "p0" ? "var(--danger)" : p === "p1" ? "var(--warn)" : p === "p2" ? "var(--primary)" : "var(--muted)",
+                  }))}
+                />
               </div>
 
               {item.kind === "bug" && (
                 <div className="field">
                   <label>{t(lang, "severity")}</label>
-                  <select
-                    className="select"
+                  <Select
                     disabled={!canEditFields}
                     value={item.severity ?? "normal"}
-                    onChange={(e) => patchItem({ severity: e.target.value as Severity })}
-                  >
-                    {(["blocker", "critical", "normal", "minor"] as Severity[]).map((sv) => (
-                      <option key={sv} value={sv}>{tDynamic(lang, "severity", sv)}</option>
-                    ))}
-                  </select>
+                    onChange={(v) => patchItem({ severity: v as Severity })}
+                    options={(["blocker", "critical", "normal", "minor"] as Severity[]).map((sv) => ({
+                      value: sv,
+                      label: tDynamic(lang, "severity", sv),
+                    }))}
+                  />
                 </div>
               )}
 
               {(item.kind === "bug" || item.kind === "task") && (
                 <div className="field">
                   <label>{t(lang, "resolution")}</label>
-                  <select
-                    className="select"
+                  <Select
                     disabled={!canEditFields}
                     value={item.resolution ?? ""}
-                    onChange={(e) => patchItem({ resolution: (e.target.value || null) as Resolution | null })}
-                  >
-                    <option value="">{t(lang, "none")}</option>
-                    {(["fixed", "by_design", "duplicate", "wontfix", "external", "cannot_repro"] as Resolution[]).map((r) => (
-                      <option key={r} value={r}>{tDynamic(lang, "resolution", r)}</option>
-                    ))}
-                  </select>
+                    onChange={(v) => patchItem({ resolution: (v || null) as Resolution | null })}
+                    options={[
+                      { value: "", label: t(lang, "none") },
+                      ...(["fixed", "by_design", "duplicate", "wontfix", "external", "cannot_repro"] as Resolution[]).map((r) => ({
+                        value: r,
+                        label: tDynamic(lang, "resolution", r),
+                      })),
+                    ]}
+                  />
                 </div>
               )}
 
               <div className="field">
                 <label>{item.kind === "bug" && item.status === "resolved" ? t(lang, "verifierLabel") : t(lang, "assignee")}</label>
-                <select
-                  className="select"
+                <Select
                   disabled={!canEditFields && !canReassignVerifier}
                   value={item.assignee_id ?? ""}
-                  onChange={(e) => patchItem({ assignee_id: e.target.value || null })}
-                >
-                  <option value="">{t(lang, "unassigned")}</option>
-                  {item.assignee_id && !members.some((m) => m.user_id === item.assignee_id) && (
-                    <option value={item.assignee_id}>{item.assignee_name || item.assignee_username}</option>
-                  )}
-                  {members.map((m) => (
-                    <option key={m.user_id} value={m.user_id}>{m.display_name || m.username}</option>
-                  ))}
-                </select>
+                  onChange={(v) => patchItem({ assignee_id: v || null })}
+                  options={[
+                    { value: "", label: t(lang, "unassigned") },
+                    ...(item.assignee_id && !members.some((m) => m.user_id === item.assignee_id)
+                      ? [{ value: item.assignee_id, label: item.assignee_name || item.assignee_username || "" }]
+                      : []),
+                    ...members.map((m) => ({ value: m.user_id, label: m.display_name || m.username })),
+                  ]}
+                />
               </div>
 
               {item.kind !== "bug" ? (
@@ -1111,17 +1111,15 @@ export const ItemDrawer: React.FC<Props> = ({
 
               <div className="field">
                 <label>{t(lang, "module")}</label>
-                <select
-                  className="select"
+                <Select
                   disabled={!canEditFields}
                   value={item.module_id ?? ""}
-                  onChange={(e) => patchItem({ module_id: e.target.value || null })}
-                >
-                  <option value="">{t(lang, "noModule")}</option>
-                  {modules.map((m) => (
-                    <option key={m.id} value={m.id}>{m.name}</option>
-                  ))}
-                </select>
+                  onChange={(v) => patchItem({ module_id: v || null })}
+                  options={[
+                    { value: "", label: t(lang, "noModule") },
+                    ...modules.map((m) => ({ value: m.id, label: m.name })),
+                  ]}
+                />
               </div>
 
               <div className="field">
@@ -1241,37 +1239,35 @@ export const ItemDrawer: React.FC<Props> = ({
                 {bugAction === "resolve" && (
                   <div className="field">
                     <label>{t(lang, "resolution")}</label>
-                    <select
-                      className="select"
+                    <Select
                       value={actionResolution}
-                      onChange={(e) => setActionResolution(e.target.value as Resolution)}
-                    >
-                      {(["fixed", "by_design", "duplicate", "wontfix", "external", "cannot_repro"] as Resolution[]).map((r) => (
-                        <option key={r} value={r}>{tDynamic(lang, "resolution", r)}</option>
-                      ))}
-                    </select>
+                      onChange={(v) => setActionResolution(v as Resolution)}
+                      options={(["fixed", "by_design", "duplicate", "wontfix", "external", "cannot_repro"] as Resolution[]).map((r) => ({
+                        value: r,
+                        label: tDynamic(lang, "resolution", r),
+                      }))}
+                    />
                   </div>
                 )}
                 <div className="field">
                   <label>{t(lang, bugAction === "resolve" ? "assignVerifier" : "assignFixer")}</label>
-                  <select
-                    className="select"
+                  <Select
                     value={actionAssigneeId}
-                    onChange={(e) => setActionAssigneeId(e.target.value)}
-                  >
-                    <option value="">{t(lang, "unassigned")}</option>
-                    {!members.some((m) => m.user_id === item.reporter_id) && (
-                      <option value={item.reporter_id}>
-                        {item.reporter_name || item.reporter_username} ({t(lang, "reporter")})
-                      </option>
-                    )}
-                    {members.map((m) => (
-                      <option key={m.user_id} value={m.user_id}>
-                        {m.display_name || m.username}
-                        {m.user_id === item.reporter_id ? ` (${t(lang, "reporter")})` : ""}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setActionAssigneeId}
+                    options={[
+                      { value: "", label: t(lang, "unassigned") },
+                      ...(!members.some((m) => m.user_id === item.reporter_id)
+                        ? [{
+                            value: item.reporter_id,
+                            label: `${item.reporter_name || item.reporter_username} (${t(lang, "reporter")})`,
+                          }]
+                        : []),
+                      ...members.map((m) => ({
+                        value: m.user_id,
+                        label: `${m.display_name || m.username}${m.user_id === item.reporter_id ? ` (${t(lang, "reporter")})` : ""}`,
+                      })),
+                    ]}
+                  />
                 </div>
               </div>
             )}

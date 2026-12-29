@@ -3,6 +3,7 @@ import { apiFetch } from "../api";
 import { t, tDynamic } from "../i18n";
 import type { Lang, ProjectLabel, ProjectMember, ProjectModule, ProjectRole, ProjectSummary, User } from "../types";
 import { TaxonomyManager } from "./TaxonomyManager";
+import { Select } from "./Select";
 import { WebhookManager } from "./WebhookManager";
 
 interface Props {
@@ -198,10 +199,14 @@ export const ProjectSettingsModal: React.FC<Props> = ({
                 </div>
                 <div className="field">
                   <label>{t(lang, "projectStatus")}</label>
-                  <select className="select" value={status} onChange={(e) => setStatus(e.target.value as "active" | "archived")}>
-                    <option value="active">{t(lang, "active")}</option>
-                    <option value="archived">{t(lang, "archived")}</option>
-                  </select>
+                  <Select
+                    value={status}
+                    onChange={(v) => setStatus(v as "active" | "archived")}
+                    options={[
+                      { value: "active", label: t(lang, "active"), dot: "var(--success)" },
+                      { value: "archived", label: t(lang, "archived"), dot: "var(--muted)" },
+                    ]}
+                  />
                 </div>
                 <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 14 }}>
                   <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>
@@ -216,17 +221,27 @@ export const ProjectSettingsModal: React.FC<Props> = ({
                 <h3 className="settings-pane-title">{t(lang, "members")} ({members.length})</h3>
                 {candidates.length > 0 && (
                   <form onSubmit={addMember} style={{ display: "flex", gap: 8, marginBottom: 12 }}>
-                    <select className="select" value={addUserId} onChange={(e) => setAddUserId(e.target.value)}>
-                      <option value="">{t(lang, "addMember")}...</option>
-                      {candidates.map((u) => (
-                        <option key={u.id} value={u.id}>{u.display_name || u.username} (@{u.username})</option>
-                      ))}
-                    </select>
-                    <select className="select select-inline" value={addRole} onChange={(e) => setAddRole(e.target.value as ProjectRole)}>
-                      <option value="member">{tDynamic(lang, "role", "member")}</option>
-                      <option value="owner">{tDynamic(lang, "role", "owner")}</option>
-                      <option value="viewer">{tDynamic(lang, "role", "viewer")}</option>
-                    </select>
+                    <Select
+                      value={addUserId}
+                      onChange={setAddUserId}
+                      options={[
+                        { value: "", label: `${t(lang, "addMember")}...` },
+                        ...candidates.map((u) => ({
+                          value: u.id,
+                          label: `${u.display_name || u.username} (@${u.username})`,
+                        })),
+                      ]}
+                    />
+                    <Select
+                      variant="inline"
+                      value={addRole}
+                      onChange={(v) => setAddRole(v as ProjectRole)}
+                      options={[
+                        { value: "member", label: tDynamic(lang, "role", "member") },
+                        { value: "owner", label: tDynamic(lang, "role", "owner") },
+                        { value: "viewer", label: tDynamic(lang, "role", "viewer") },
+                      ]}
+                    />
                     <button type="submit" className="btn btn-primary btn-sm" disabled={!addUserId}>+</button>
                   </form>
                 )}
@@ -249,15 +264,17 @@ export const ProjectSettingsModal: React.FC<Props> = ({
                         <span className="muted">@{m.username}</span>
                       </div>
                       <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                        <select
-                          className="select select-inline"
+                        <Select
+                          variant="inline"
+                          size="sm"
                           value={m.role}
-                          onChange={(e) => updateRole(m.user_id, e.target.value as ProjectRole)}
-                        >
-                          <option value="owner">{tDynamic(lang, "role", "owner")}</option>
-                          <option value="member">{tDynamic(lang, "role", "member")}</option>
-                          <option value="viewer">{tDynamic(lang, "role", "viewer")}</option>
-                        </select>
+                          onChange={(v) => updateRole(m.user_id, v as ProjectRole)}
+                          options={[
+                            { value: "owner", label: tDynamic(lang, "role", "owner") },
+                            { value: "member", label: tDynamic(lang, "role", "member") },
+                            { value: "viewer", label: tDynamic(lang, "role", "viewer") },
+                          ]}
+                        />
                         <button className="btn btn-xs btn-danger" onClick={() => removeMember(m.user_id)}>
                           {t(lang, "remove")}
                         </button>

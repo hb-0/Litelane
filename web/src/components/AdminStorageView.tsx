@@ -3,6 +3,7 @@ import { apiFetch, formatBytes } from "../api";
 import { t } from "../i18n";
 import type { Lang, StorageInfo, StorageMigrationResult, StorageProfileMasked } from "../types";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { Select } from "./Select";
 
 interface Props {
   lang: Lang;
@@ -448,34 +449,28 @@ export const AdminStorageView: React.FC<Props> = ({ lang, onToast, onStorageChan
                 <div className="migrate-row">
                   <div className="field" style={{ marginBottom: 0 }}>
                     <label>{t(lang, "storageSource")}</label>
-                    <select
-                      className="select"
+                    <Select
                       value={sourceId}
-                      onChange={(e) => setSourceId(e.target.value)}
+                      onChange={setSourceId}
                       disabled={migrating}
-                    >
-                      {availableBackends.map((b) => (
-                        <option key={b.id} value={b.id}>
-                          {b.label} ({b.kind.toUpperCase()})
-                        </option>
-                      ))}
-                    </select>
+                      options={availableBackends.map((b) => ({
+                        value: b.id,
+                        label: `${b.label} (${b.kind.toUpperCase()})`,
+                      }))}
+                    />
                   </div>
                   <div className="migrate-arrow" aria-hidden="true">→</div>
                   <div className="field" style={{ marginBottom: 0 }}>
                     <label>{t(lang, "storageTarget")}</label>
-                    <select
-                      className="select"
+                    <Select
                       value={targetId}
-                      onChange={(e) => setTargetId(e.target.value)}
+                      onChange={setTargetId}
                       disabled={migrating}
-                    >
-                      {availableBackends.map((b) => (
-                        <option key={b.id} value={b.id}>
-                          {b.label} ({b.kind.toUpperCase()}){b.active ? ` · ${t(lang, "storageActive")}` : ""}
-                        </option>
-                      ))}
-                    </select>
+                      options={availableBackends.map((b) => ({
+                        value: b.id,
+                        label: `${b.label} (${b.kind.toUpperCase()})${b.active ? ` · ${t(lang, "storageActive")}` : ""}`,
+                      }))}
+                    />
                   </div>
                 </div>
 

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { apiFetch, formatTime } from "../api";
 import { t, tDynamic } from "../i18n";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { Select } from "./Select";
 import type {
   Lang,
   ProjectSummary,
@@ -23,6 +24,39 @@ interface Props {
 }
 
 type TrashTab = "items" | "sprints" | "cases" | "submissions" | "projects";
+type TrashCounts = Partial<Record<TrashTab, number>>;
+
+const TRASH_TAB_ICONS: Record<TrashTab, React.ReactNode> = {
+  items: (
+    <svg className="seg-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="4" y="4" width="16" height="16" rx="2" />
+      <path d="M8 9h8M8 13h8M8 17h5" />
+    </svg>
+  ),
+  sprints: (
+    <svg className="seg-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </svg>
+  ),
+  cases: (
+    <svg className="seg-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M9 3h6M10 3v6l-5 8a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-8V3" />
+      <path d="M8 14h8" />
+    </svg>
+  ),
+  submissions: (
+    <svg className="seg-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 19V5M5 12l7-7 7 7" />
+      <path d="M5 19h14" />
+    </svg>
+  ),
+  projects: (
+    <svg className="seg-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
+    </svg>
+  ),
+};
 
 function formatDaysLeft(lang: Lang, expiresAt: number): string {
   const diffMs = expiresAt - Date.now();
@@ -52,6 +86,7 @@ export const TrashView: React.FC<Props> = ({
   const [retentionInput, setRetentionInput] = useState(String(initialRetentionDays));
   const [savingRetention, setSavingRetention] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [counts, setCounts] = useState<TrashCounts>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState("");
 
@@ -59,6 +94,26 @@ export const TrashView: React.FC<Props> = ({
     setRetentionDays(initialRetentionDays);
     setRetentionInput(String(initialRetentionDays));
   }, [initialRetentionDays]);
+
+  // ponytail: 复用现有 5 个回收站列表接口并行汇总计数（单类上限 LIMIT 200，显示为 200+）。
+  // 若未来回收站条目长期超过 200，可在 src/routes/trash.ts 新增聚合接口 GET /api/trash/counts。
+  const loadCounts = useCallback(async () => {
+    const qs = projectFilter ? `?project_id=${encodeURIComponent(projectFilter)}` : "";
+    const results = await Promise.allSettled([
+      apiFetch<{ items: TrashedWorkItem[] }>(`/api/trash/items${qs}`),
+      apiFetch<{ sprints: TrashedSprint[] }>(`/api/trash/sprints${qs}`),
+      apiFetch<{ test_cases: TrashedTestCase[] }>(`/api/trash/test-cases${qs}`),
+      apiFetch<{ submissions: TrashedTestSubmission[] }>(`/api/trash/test-submissions${qs}`),
+      apiFetch<{ projects: TrashedProject[] }>("/api/trash/projects"),
+    ]);
+    const next: TrashCounts = {};
+    if (results[0].status === "fulfilled") next.items = results[0].value.items.length;
+    if (results[1].status === "fulfilled") next.sprints = results[1].value.sprints.length;
+    if (results[2].status === "fulfilled") next.cases = results[2].value.test_cases.length;
+    if (results[3].status === "fulfilled") next.submissions = results[3].value.submissions.length;
+    if (results[4].status === "fulfilled") next.projects = results[4].value.projects.length;
+    setCounts(next);
+  }, [projectFilter]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -68,26 +123,31 @@ export const TrashView: React.FC<Props> = ({
       if (tab === "items") {
         const res = await apiFetch<{ retention_days: number; items: TrashedWorkItem[] }>(`/api/trash/items${qs}`);
         setItems(res.items);
+        setCounts((prev) => ({ ...prev, items: res.items.length }));
         setRetentionDays(res.retention_days);
         setRetentionInput(String(res.retention_days));
       } else if (tab === "sprints") {
         const res = await apiFetch<{ retention_days: number; sprints: TrashedSprint[] }>(`/api/trash/sprints${qs}`);
         setSprints(res.sprints);
+        setCounts((prev) => ({ ...prev, sprints: res.sprints.length }));
         setRetentionDays(res.retention_days);
         setRetentionInput(String(res.retention_days));
       } else if (tab === "cases") {
         const res = await apiFetch<{ retention_days: number; test_cases: TrashedTestCase[] }>(`/api/trash/test-cases${qs}`);
         setCases(res.test_cases);
+        setCounts((prev) => ({ ...prev, cases: res.test_cases.length }));
         setRetentionDays(res.retention_days);
         setRetentionInput(String(res.retention_days));
       } else if (tab === "submissions") {
         const res = await apiFetch<{ retention_days: number; submissions: TrashedTestSubmission[] }>(`/api/trash/test-submissions${qs}`);
         setSubmissions(res.submissions);
+        setCounts((prev) => ({ ...prev, submissions: res.submissions.length }));
         setRetentionDays(res.retention_days);
         setRetentionInput(String(res.retention_days));
       } else {
         const res = await apiFetch<{ retention_days: number; projects: TrashedProject[] }>("/api/trash/projects");
         setTrashedProjects(res.projects);
+        setCounts((prev) => ({ ...prev, projects: res.projects.length }));
         setRetentionDays(res.retention_days);
         setRetentionInput(String(res.retention_days));
       }
@@ -101,6 +161,10 @@ export const TrashView: React.FC<Props> = ({
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    void loadCounts();
+  }, [loadCounts]);
 
   async function saveRetention(e: React.FormEvent) {
     e.preventDefault();
@@ -142,7 +206,7 @@ export const TrashView: React.FC<Props> = ({
     try {
       await apiFetch(`${apiBaseFor(tab, id)}/restore`, { method: "POST" });
       onToast(t(lang, "restoredToast"));
-      await load();
+      await Promise.all([load(), loadCounts()]);
       onChanged?.();
     } catch (err: any) {
       setError(err?.message ?? "Restore failed");
@@ -164,7 +228,7 @@ export const TrashView: React.FC<Props> = ({
     try {
       await apiFetch(`${apiBaseFor(tab, id)}/permanent`, { method: "DELETE" });
       onToast(t(lang, "permanentlyDeletedToast"));
-      await load();
+      await Promise.all([load(), loadCounts()]);
       onChanged?.();
     } catch (err: any) {
       setError(err?.message ?? "Delete failed");
@@ -216,37 +280,9 @@ export const TrashView: React.FC<Props> = ({
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      {error && <div className="error-banner">{error}</div>}
-
-      {isAdmin && (
-        <div className="panel">
-          <form onSubmit={saveRetention} style={{ display: "flex", alignItems: "flex-end", gap: 12, flexWrap: "wrap" }}>
-            <div className="field" style={{ marginBottom: 0, width: 140 }}>
-              <label>{t(lang, "trashRetentionLabel")}</label>
-              <input
-                className="input"
-                type="number"
-                min={1}
-                max={365}
-                step={1}
-                value={retentionInput}
-                onChange={(e) => setRetentionInput(e.target.value)}
-                required
-              />
-            </div>
-            <button type="submit" className="btn btn-primary btn-sm" disabled={savingRetention}>
-              {t(lang, "save")}
-            </button>
-            <span className="muted" style={{ fontSize: 12.5, paddingBottom: 6 }}>
-              {t(lang, "trashRetentionHint")}
-            </span>
-          </form>
-        </div>
-      )}
-
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-        <div className="pill-tabs">
+    <>
+      <nav className="seg-tabs-bar" aria-label={t(lang, "trash")}>
+        <div className="seg-tabs" role="tablist">
           {(
             [
               { key: "items", label: t(lang, "itemCountLabel") },
@@ -255,38 +291,78 @@ export const TrashView: React.FC<Props> = ({
               { key: "submissions", label: t(lang, "testSubmissions") },
               { key: "projects", label: t(lang, "projects") },
             ] as { key: TrashTab; label: string }[]
-          ).map((tb) => (
-            <button
-              key={tb.key}
-              type="button"
-              className={`pill-tab ${tab === tb.key ? "active" : ""}`}
-              onClick={() => {
-                setTab(tb.key);
-                setProjectFilter("");
-              }}
-            >
-              {tb.label}
-            </button>
-          ))}
+          ).map((tb) => {
+            const count = counts[tb.key];
+            return (
+              <button
+                key={tb.key}
+                type="button"
+                role="tab"
+                aria-selected={tab === tb.key}
+                className={`seg-tab ${tab === tb.key ? "active" : ""}`}
+                onClick={() => {
+                  setTab(tb.key);
+                  setProjectFilter("");
+                }}
+              >
+                {TRASH_TAB_ICONS[tb.key]}
+                <span>{tb.label}</span>
+                {count !== undefined && (
+                  <span className="seg-tab-badge">{count >= 200 ? "200+" : count}</span>
+                )}
+              </button>
+            );
+          })}
         </div>
 
         {tab !== "projects" && filterableProjects.length > 0 && (
-          <select
-            className="select select-inline"
+          <Select
+            variant="inline"
+            clearable
             value={projectFilter}
-            onChange={(e) => setProjectFilter(e.target.value)}
-          >
-            <option value="">{t(lang, "allProjects")}</option>
-            {filterableProjects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} ({p.key})
-              </option>
-            ))}
-          </select>
+            onChange={setProjectFilter}
+            options={[
+              { value: "", label: t(lang, "allProjects") },
+              ...filterableProjects.map((p) => ({
+                value: p.id,
+                label: `${p.name} (${p.key})`,
+              })),
+            ]}
+          />
         )}
-      </div>
+      </nav>
 
-      <div className="muted" style={{ fontSize: 13 }}>{hintText}</div>
+      <div className="content">
+        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          {error && <div className="error-banner">{error}</div>}
+
+          {isAdmin && (
+            <div className="panel">
+              <form onSubmit={saveRetention} style={{ display: "flex", alignItems: "flex-end", gap: 12, flexWrap: "wrap" }}>
+                <div className="field" style={{ marginBottom: 0, width: 140 }}>
+                  <label>{t(lang, "trashRetentionLabel")}</label>
+                  <input
+                    className="input"
+                    type="number"
+                    min={1}
+                    max={365}
+                    step={1}
+                    value={retentionInput}
+                    onChange={(e) => setRetentionInput(e.target.value)}
+                    required
+                  />
+                </div>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={savingRetention}>
+                  {t(lang, "save")}
+                </button>
+                <span className="muted" style={{ fontSize: 12.5, paddingBottom: 6 }}>
+                  {t(lang, "trashRetentionHint")}
+                </span>
+              </form>
+            </div>
+          )}
+
+          <div className="muted" style={{ fontSize: 13 }}>{hintText}</div>
 
       <div className="table-wrap">
         {tab === "items" && (
@@ -497,6 +573,8 @@ export const TrashView: React.FC<Props> = ({
         onConfirm={() => void confirmDeleteForever()}
         onCancel={() => setPendingDelete(null)}
       />
-    </div>
+        </div>
+      </div>
+    </>
   );
 };
