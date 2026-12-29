@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { apiFetch } from "../api";
 import { t, tDynamic } from "../i18n";
 import type { Lang, NotificationKind, ProjectWebhook, WebhookProvider } from "../types";
+import { ConfirmDialog } from "./ConfirmDialog";
 
 const ALL_WEBHOOK_EVENTS: readonly NotificationKind[] = [
   "assigned",
@@ -35,6 +36,7 @@ export const WebhookManager: React.FC<Props> = ({ lang, scope, projectId, onToas
   const [globalEnabledCount, setGlobalEnabledCount] = useState(0);
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [deletingWebhook, setDeletingWebhook] = useState<ProjectWebhook | null>(null);
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
   const [provider, setProvider] = useState<WebhookProvider | "auto">("auto");
@@ -138,8 +140,14 @@ export const WebhookManager: React.FC<Props> = ({ lang, scope, projectId, onToas
     }
   }
 
-  async function remove(wh: ProjectWebhook) {
-    if (!confirm(t(lang, "confirmDelete"))) return;
+  function remove(wh: ProjectWebhook) {
+    setDeletingWebhook(wh);
+  }
+
+  async function confirmRemove() {
+    if (!deletingWebhook) return;
+    const wh = deletingWebhook;
+    setDeletingWebhook(null);
     reportError("");
     try {
       await apiFetch(`/api/webhooks/${wh.id}`, { method: "DELETE" });
@@ -339,6 +347,16 @@ export const WebhookManager: React.FC<Props> = ({ lang, scope, projectId, onToas
           )}
         </div>
         {content}
+        <ConfirmDialog
+          open={Boolean(deletingWebhook)}
+          title={t(lang, "delete")}
+          message={`${t(lang, "confirmDelete")} (${deletingWebhook?.name ?? ""})`}
+          confirmLabel={t(lang, "delete")}
+          cancelLabel={t(lang, "cancel")}
+          danger
+          onConfirm={() => void confirmRemove()}
+          onCancel={() => setDeletingWebhook(null)}
+        />
       </div>
     );
   }
@@ -354,6 +372,16 @@ export const WebhookManager: React.FC<Props> = ({ lang, scope, projectId, onToas
         )}
       </h3>
       {content}
+      <ConfirmDialog
+        open={Boolean(deletingWebhook)}
+        title={t(lang, "delete")}
+        message={`${t(lang, "confirmDelete")} (${deletingWebhook?.name ?? ""})`}
+        confirmLabel={t(lang, "delete")}
+        cancelLabel={t(lang, "cancel")}
+        danger
+        onConfirm={() => void confirmRemove()}
+        onCancel={() => setDeletingWebhook(null)}
+      />
     </div>
   );
 };

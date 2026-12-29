@@ -3,6 +3,7 @@ import { apiFetch } from "../api";
 import { t, tDynamic } from "../i18n";
 import type { Lang, Sprint } from "../types";
 import { BurndownChart } from "./BurndownChart";
+import { ConfirmDialog } from "./ConfirmDialog";
 
 interface Props {
   lang: Lang;
@@ -36,6 +37,7 @@ export const SprintsView: React.FC<Props> = ({
   const [rolloverAction, setRolloverAction] = useState<"backlog" | "move">("backlog");
   const [targetSprintId, setTargetSprintId] = useState("");
   const [expandedBurndownId, setExpandedBurndownId] = useState<string | null>(null);
+  const [deletingSprint, setDeletingSprint] = useState<Sprint | null>(null);
   const [error, setError] = useState("");
 
   async function createSprint(e: React.FormEvent) {
@@ -88,11 +90,14 @@ export const SprintsView: React.FC<Props> = ({
     }
   }
 
-  async function deleteSprint(sp: Sprint) {
-    const msg = t(lang, "confirmMoveSprintToTrash")
-      .replace("{name}", sp.name)
-      .replace("{days}", String(trashRetentionDays));
-    if (!confirm(msg)) return;
+  function deleteSprint(sp: Sprint) {
+    setDeletingSprint(sp);
+  }
+
+  async function confirmDeleteSprint() {
+    if (!deletingSprint) return;
+    const sp = deletingSprint;
+    setDeletingSprint(null);
     setError("");
     try {
       await apiFetch(`/api/sprints/${sp.id}`, { method: "DELETE" });
@@ -275,6 +280,22 @@ export const SprintsView: React.FC<Props> = ({
           </div>
         </div>
       )}
+      <ConfirmDialog
+        open={Boolean(deletingSprint)}
+        title={t(lang, "delete")}
+        message={
+          deletingSprint
+            ? t(lang, "confirmMoveSprintToTrash")
+                .replace("{name}", deletingSprint.name)
+                .replace("{days}", String(trashRetentionDays))
+            : ""
+        }
+        confirmLabel={t(lang, "delete")}
+        cancelLabel={t(lang, "cancel")}
+        danger
+        onConfirm={() => void confirmDeleteSprint()}
+        onCancel={() => setDeletingSprint(null)}
+      />
     </div>
   );
 };

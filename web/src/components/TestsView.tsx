@@ -14,6 +14,7 @@ import type {
   TestRunStatus,
   TestRunsResponse,
 } from "../types";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { ParentPicker } from "./ParentPicker";
 import { TestSubmissionsView } from "./TestSubmissionsView";
 
@@ -91,6 +92,7 @@ export const TestsView: React.FC<Props> = ({
   const [cSteps, setCSteps] = useState("");
   const [cExpected, setCExpected] = useState("");
   const [saving, setSaving] = useState(false);
+  const [deletingCase, setDeletingCase] = useState<TestCase | null>(null);
 
   // Add cases to sprint modal
   const [showAddPicker, setShowAddPicker] = useState(false);
@@ -216,9 +218,14 @@ export const TestsView: React.FC<Props> = ({
     }
   }
 
-  async function handleDeleteCase(tc: TestCase) {
-    const msg = t(lang, "confirmMoveCaseToTrash").replace("{days}", String(trashRetentionDays));
-    if (!confirm(msg)) return;
+  function handleDeleteCase(tc: TestCase) {
+    setDeletingCase(tc);
+  }
+
+  async function confirmDeleteCase() {
+    if (!deletingCase) return;
+    const tc = deletingCase;
+    setDeletingCase(null);
     onError("");
     try {
       await apiFetch(`/api/test-cases/${tc.id}`, { method: "DELETE" });
@@ -832,6 +839,16 @@ export const TestsView: React.FC<Props> = ({
           </div>
         </div>
       )}
+      <ConfirmDialog
+        open={Boolean(deletingCase)}
+        title={t(lang, "delete")}
+        message={t(lang, "confirmMoveCaseToTrash").replace("{days}", String(trashRetentionDays))}
+        confirmLabel={t(lang, "delete")}
+        cancelLabel={t(lang, "cancel")}
+        danger
+        onConfirm={() => void confirmDeleteCase()}
+        onCancel={() => setDeletingCase(null)}
+      />
     </div>
   );
 };

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { apiFetch, formatBytes } from "../api";
 import { t } from "../i18n";
 import type { Lang, StorageInfo, StorageMigrationResult, StorageProfileMasked } from "../types";
+import { ConfirmDialog } from "./ConfirmDialog";
 
 interface Props {
   lang: Lang;
@@ -42,6 +43,13 @@ export const AdminStorageView: React.FC<Props> = ({ lang, onToast, onStorageChan
   const [draft, setDraft] = useState<S3Draft>(EMPTY_DRAFT);
   const [modalError, setModalError] = useState("");
   const [modalBusy, setModalBusy] = useState(false);
+  const [confirmState, setConfirmState] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    danger?: boolean;
+    onConfirm: () => void | Promise<void>;
+  } | null>(null);
 
   // Simplified migration
   const [sourceId, setSourceId] = useState("");
@@ -157,52 +165,82 @@ export const AdminStorageView: React.FC<Props> = ({ lang, onToast, onStorageChan
     }
   }
 
-  async function switchBackend(backendId: string, label: string) {
+  function switchBackend(backendId: string, label: string) {
     const msg = t(lang, "storageConfirmSwitch").replace("{name}", label);
-    if (!confirm(msg)) return;
-    setBusyId(backendId);
-    setError("");
-    try {
-      await apiFetch("/api/admin/storage/switch", {
-        method: "POST",
-        body: { backend_id: backendId },
-      });
-      notify(t(lang, "storageSwitched"));
-      await load();
-      onStorageChanged?.();
-    } catch (err: any) {
-      setError(err?.message ?? "Failed");
-    } finally {
-      setBusyId(null);
-    }
+    setConfirmState({
+      title: lang === "zh" ? "切换存储后端" : "Switch Storage Backend",
+      message: msg,
+      confirmLabel: lang === "zh" ? "确认切换" : "Switch",
+      onConfirm: async () => {
+        setConfirmState(null);
+        setBusyId(backendId);
+        setError("");
+        try {
+          await apiFetch("/api/admin/storage/switch", {
+            method: "POST",
+            body: { backend_id: backendId },
+          });
+          notify(t(lang, "storageSwitched"));
+          await load();
+          onStorageChanged?.();
+        } catch (err: any) {
+          setError(err?.message ?? "Failed");
+        } finally {
+          setBusyId(null);
+        }
+      },
+    });
   }
 
-  async function deleteProfile(prof: StorageProfileMasked) {
+  function deleteProfile(prof: StorageProfileMasked) {
     const msg = t(lang, "storageConfirmDeleteProfile").replace("{name}", prof.name || prof.bucket);
-    if (!confirm(msg)) return;
-    setBusyId(prof.id);
-    setError("");
-    try {
-      await apiFetch(`/api/admin/storage/profiles/${encodeURIComponent(prof.id)}`, {
-        method: "DELETE",
-      });
-      notify(t(lang, "storageProfileDeleted"));
-      await load();
-    } catch (err: any) {
-      setError(err?.message ?? "Failed");
-    } finally {
-      setBusyId(null);
-    }
+    setConfirmState({
+      title: lang === "zh" ? "删除 S3 配置" : "Delete S3 Profile",
+      message: msg,
+      confirmLabel: t(lang, "delete"),
+      danger: true,
+      onConfirm: async () => {
+        setConfirmState(null);
+        setBusyId(prof.id);
+        setError("");
+        try {
+          await apiFetch(`/api/admin/storage/profiles/${encodeURIComponent(prof.id)}`, {
+            method: "DELETE",
+          });
+          notify(t(lang, "storageProfileDeleted"));
+          await load();
+        } catch (err: any) {
+          setError(err?.message ?? "Failed");
+        } finally {
+          setBusyId(null);
+        }
+      },
+    });
   }
 
-  async function startMigration() {
+  function startMigration() {
     if (!storage || !sourceId || !targetId || sourceId === targetId) return;
     const srcLabel = storage.backends.find((b) => b.id === sourceId)?.label ?? sourceId;
     const dstLabel = storage.backends.find((b) => b.id === targetId)?.label ?? targetId;
     const confirmMsg = t(lang, clearTarget ? "storageMigrateClearConfirm" : "storageMigrateConfirm")
       .replace("{src}", srcLabel)
       .replace("{dst}", dstLabel);
-    if (!confirm(confirmMsg)) return;
+    setConfirmState({
+      title: clearTarget
+        ? (lang === "zh" ? "清空目标并迁移" : "Clear Target & Migrate")
+        : t(lang, "storageMigrateTitle"),
+      message: confirmMsg,
+      confirmLabel: t(lang, "storageStartMigrate"),
+      danger: clearTarget,
+      onConfirm: () => {
+        setConfirmState(null);
+        void runMigration();
+      },
+    });
+  }
+
+  async function runMigration() {
+    if (!storage || !sourceId || !targetId || sourceId === targetId) return;
 
     setError("");
     setMigrating(true);
@@ -407,7 +445,7 @@ export const AdminStorageView: React.FC<Props> = ({ lang, onToast, onStorageChan
               </div>
             ) : (
               <>
-                <div className="row-2" style={{ marginBottom: 12 }}>
+                <div className="migrate-row">
                   <div className="field" style={{ marginBottom: 0 }}>
                     <label>{t(lang, "storageSource")}</label>
                     <select
@@ -423,6 +461,7 @@ export const AdminStorageView: React.FC<Props> = ({ lang, onToast, onStorageChan
                       ))}
                     </select>
                   </div>
+                  <div className="migrate-arrow" aria-hidden="true">→</div>
                   <div className="field" style={{ marginBottom: 0 }}>
                     <label>{t(lang, "storageTarget")}</label>
                     <select
@@ -661,6 +700,16 @@ export const AdminStorageView: React.FC<Props> = ({ lang, onToast, onStorageChan
           </div>
         </div>
       )}
+      <ConfirmDialog
+        open={Boolean(confirmState)}
+        title={confirmState?.title ?? ""}
+        message={confirmState?.message ?? ""}
+        confirmLabel={confirmState?.confirmLabel ?? t(lang, "save")}
+        cancelLabel={t(lang, "cancel")}
+        danger={confirmState?.danger}
+        onConfirm={() => confirmState?.onConfirm()}
+        onCancel={() => setConfirmState(null)}
+      />
     </div>
   );
 };

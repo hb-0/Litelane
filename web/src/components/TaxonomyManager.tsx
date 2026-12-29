@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { apiFetch } from "../api";
 import { t } from "../i18n";
 import type { Lang, ProjectLabel, ProjectModule } from "../types";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { labelChipStyle } from "./LabelPicker";
 
 const PRESET_COLORS = [
@@ -33,6 +34,10 @@ export const TaxonomyManager: React.FC<Props> = ({
   onError,
 }) => {
   const [modName, setModName] = useState("");
+  const [confirmState, setConfirmState] = useState<{
+    message: string;
+    onConfirm: () => void | Promise<void>;
+  } | null>(null);
   const [lblName, setLblName] = useState("");
   const [lblColor, setLblColor] = useState(PRESET_COLORS[0]);
   const [busy, setBusy] = useState(false);
@@ -56,15 +61,20 @@ export const TaxonomyManager: React.FC<Props> = ({
     }
   }
 
-  async function deleteModule(m: ProjectModule) {
-    if (!confirm(t(lang, "confirmDelete"))) return;
-    onError("");
-    try {
-      await apiFetch(`/api/modules/${m.id}`, { method: "DELETE" });
-      onChanged();
-    } catch (err: any) {
-      onError(err?.message ?? "Failed");
-    }
+  function deleteModule(m: ProjectModule) {
+    setConfirmState({
+      message: `${t(lang, "confirmDelete")} (${m.name})`,
+      onConfirm: async () => {
+        setConfirmState(null);
+        onError("");
+        try {
+          await apiFetch(`/api/modules/${m.id}`, { method: "DELETE" });
+          onChanged();
+        } catch (err: any) {
+          onError(err?.message ?? "Failed");
+        }
+      },
+    });
   }
 
   async function addLabel(e: React.FormEvent) {
@@ -86,15 +96,20 @@ export const TaxonomyManager: React.FC<Props> = ({
     }
   }
 
-  async function deleteLabel(l: ProjectLabel) {
-    if (!confirm(t(lang, "confirmDelete"))) return;
-    onError("");
-    try {
-      await apiFetch(`/api/labels/${l.id}`, { method: "DELETE" });
-      onChanged();
-    } catch (err: any) {
-      onError(err?.message ?? "Failed");
-    }
+  function deleteLabel(l: ProjectLabel) {
+    setConfirmState({
+      message: `${t(lang, "confirmDelete")} (${l.name})`,
+      onConfirm: async () => {
+        setConfirmState(null);
+        onError("");
+        try {
+          await apiFetch(`/api/labels/${l.id}`, { method: "DELETE" });
+          onChanged();
+        } catch (err: any) {
+          onError(err?.message ?? "Failed");
+        }
+      },
+    });
   }
 
   return (
@@ -195,6 +210,16 @@ export const TaxonomyManager: React.FC<Props> = ({
           </div>
         )}
       </div>
+      <ConfirmDialog
+        open={Boolean(confirmState)}
+        title={t(lang, "delete")}
+        message={confirmState?.message ?? ""}
+        confirmLabel={t(lang, "delete")}
+        cancelLabel={t(lang, "cancel")}
+        danger
+        onConfirm={() => confirmState?.onConfirm()}
+        onCancel={() => setConfirmState(null)}
+      />
     </div>
   );
 };

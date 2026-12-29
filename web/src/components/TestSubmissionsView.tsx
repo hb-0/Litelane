@@ -11,6 +11,7 @@ import type {
   TestSubmission,
   TestSubmissionDetail,
 } from "../types";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { CreateSubmissionModal } from "./CreateSubmissionModal";
 import type { BugPrefillFromCase } from "./TestsView";
 
@@ -57,6 +58,7 @@ export const TestSubmissionsView: React.FC<Props> = ({
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<TestSubmissionDetail | null>(null);
   const [showCreate, setShowCreate] = useState(false);
+  const [deletingSub, setDeletingSub] = useState<TestSubmission | null>(null);
 
   async function loadList() {
     const qs = statusFilter ? `?status=${statusFilter}` : "";
@@ -115,9 +117,14 @@ export const TestSubmissionsView: React.FC<Props> = ({
     }
   }
 
-  async function removeSubmission(sub: TestSubmission) {
-    const msg = t(lang, "confirmMoveSubmissionToTrash").replace("{days}", String(trashRetentionDays));
-    if (!confirm(msg)) return;
+  function removeSubmission(sub: TestSubmission) {
+    setDeletingSub(sub);
+  }
+
+  async function confirmRemoveSubmission() {
+    if (!deletingSub) return;
+    const sub = deletingSub;
+    setDeletingSub(null);
     onError("");
     try {
       await apiFetch(`/api/test-submissions/${sub.id}`, { method: "DELETE" });
@@ -399,6 +406,16 @@ export const TestSubmissionsView: React.FC<Props> = ({
           onToast={onToast}
         />
       )}
+      <ConfirmDialog
+        open={Boolean(deletingSub)}
+        title={t(lang, "delete")}
+        message={t(lang, "confirmMoveSubmissionToTrash").replace("{days}", String(trashRetentionDays))}
+        confirmLabel={t(lang, "delete")}
+        cancelLabel={t(lang, "cancel")}
+        danger
+        onConfirm={() => void confirmRemoveSubmission()}
+        onCancel={() => setDeletingSub(null)}
+      />
     </div>
   );
 };

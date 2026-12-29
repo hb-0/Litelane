@@ -182,6 +182,22 @@ export const App: React.FC = () => {
     } catch {}
   }
 
+  // Global Cmd/Ctrl+K shortcut to jump to search input
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        const el = document.querySelector<HTMLInputElement>(".filter-search");
+        if (el) {
+          e.preventDefault();
+          el.focus();
+          el.select();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   // Boot: check system status & current session
   useEffect(() => {
     async function boot() {
@@ -601,67 +617,123 @@ export const App: React.FC = () => {
     const canSignup = isInit || status?.signup === "open";
     return (
       <div className="auth-wrap">
-        <div className="auth-card">
-          <div className="auth-top">
-            <div className="brand">
+        <div className="auth-utils">
+          <button type="button" className="btn btn-xs" onClick={toggleLang}>{lang === "zh" ? "EN" : "中文"}</button>
+          <button type="button" className="btn btn-xs" onClick={toggleTheme}>
+            {theme === "light" ? t(lang, "themeDark") : t(lang, "themeLight")}
+          </button>
+        </div>
+
+        <div className="auth-split">
+          <div className="auth-hero">
+            <div className="brand" style={{ fontSize: 18 }}>
               <span className="brand-dot">L</span>
               <span>Litelane</span>
+              {status && <span className="badge badge-muted">{status.storage_backend.toUpperCase()}</span>}
             </div>
-            <div style={{ display: "flex", gap: 6 }}>
-              <button className="btn btn-xs" onClick={toggleLang}>{lang === "zh" ? "EN" : "中文"}</button>
-              <button className="btn btn-xs" onClick={toggleTheme}>
-                {theme === "light" ? t(lang, "themeDark") : t(lang, "themeLight")}
-              </button>
+            <h1 className="auth-hero-title">
+              {lang === "zh" ? "面向研发团队的轻量级项目管理工作台" : "Lightweight Project Management for Engineering Teams"}
+            </h1>
+            <p className="auth-hero-sub">
+              {isInit ? t(lang, "initAdminHint") : t(lang, "appTagline")}
+            </p>
+            <div className="auth-highlights">
+              <div className="auth-highlight-item">
+                <span className="auth-highlight-dot">1</span>
+                <span>{lang === "zh" ? "需求 · 迭代 · 看板 · 测试全流程研发闭环" : "Stories, Sprints, Kanban & Test Runs end to end"}</span>
+              </div>
+              <div className="auth-highlight-item">
+                <span className="auth-highlight-dot">2</span>
+                <span>{lang === "zh" ? "R2 / 外部 S3 / DO Blobs 三存储动态切换" : "Dynamic R2 / S3 / DO Blobs storage backends"}</span>
+              </div>
+              <div className="auth-highlight-item">
+                <span className="auth-highlight-dot">3</span>
+                <span>{lang === "zh" ? "内置 MCP 接口与中英亮暗双主题" : "Built-in MCP endpoint with bilingual dual themes"}</span>
+              </div>
             </div>
           </div>
 
-          <h1 className="auth-title">
-            {isInit ? t(lang, "initAdminTitle") : authMode === "register" ? t(lang, "signUp") : t(lang, "signIn")}
-          </h1>
-          <p className="auth-sub">{isInit ? t(lang, "initAdminHint") : t(lang, "appTagline")}</p>
+          <div className="auth-card">
+            {isInit ? (
+              <>
+                <h2 className="auth-title">{t(lang, "initAdminTitle")}</h2>
+                <p className="auth-sub">{t(lang, "initAdminHint")}</p>
+              </>
+            ) : canSignup ? (
+              <div className="auth-tabs" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={authMode === "login"}
+                  className={`auth-tab ${authMode === "login" ? "active" : ""}`}
+                  onClick={() => {
+                    setAuthError("");
+                    setAuthMode("login");
+                  }}
+                >
+                  {t(lang, "signIn")}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={authMode === "register"}
+                  className={`auth-tab ${authMode === "register" ? "active" : ""}`}
+                  onClick={() => {
+                    setAuthError("");
+                    setAuthMode("register");
+                  }}
+                >
+                  {t(lang, "signUp")}
+                </button>
+              </div>
+            ) : (
+              <h2 className="auth-title" style={{ marginBottom: 16 }}>{t(lang, "signIn")}</h2>
+            )}
 
-          {authError && <div className="error-banner">{authError}</div>}
+            {authError && <div className="error-banner" role="alert">{authError}</div>}
 
-          <form onSubmit={submitAuth}>
-            <div className="field">
-              <label>{t(lang, "username")}</label>
-              <input className="input" value={authUser} onChange={(e) => setAuthUser(e.target.value)} required autoFocus />
-            </div>
-            {(isInit || authMode === "register") && (
+            <form onSubmit={submitAuth}>
               <div className="field">
-                <label>{t(lang, "displayName")}</label>
-                <input className="input" value={authName} onChange={(e) => setAuthName(e.target.value)} />
+                <label>{t(lang, "username")}</label>
+                <input className="input" value={authUser} onChange={(e) => setAuthUser(e.target.value)} required autoFocus />
+              </div>
+              {(isInit || authMode === "register") && (
+                <div className="field">
+                  <label>{t(lang, "displayName")}</label>
+                  <input className="input" value={authName} onChange={(e) => setAuthName(e.target.value)} />
+                </div>
+              )}
+              <div className="field">
+                <label>{t(lang, "password")}</label>
+                <input
+                  className="input"
+                  type="password"
+                  value={authPass}
+                  onChange={(e) => setAuthPass(e.target.value)}
+                  required
+                  minLength={6}
+                />
+              </div>
+              <button type="submit" className="btn btn-primary" style={{ width: "100%", marginTop: 6 }} disabled={authBusy}>
+                {isInit ? t(lang, "createAdmin") : authMode === "register" ? t(lang, "signUp") : t(lang, "signIn")}
+              </button>
+            </form>
+
+            {!isInit && canSignup && (
+              <div style={{ marginTop: 14, textAlign: "center" }}>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => {
+                    setAuthError("");
+                    setAuthMode((m) => (m === "login" ? "register" : "login"));
+                  }}
+                >
+                  {authMode === "login" ? t(lang, "switchToRegister") : t(lang, "switchToLogin")}
+                </button>
               </div>
             )}
-            <div className="field">
-              <label>{t(lang, "password")}</label>
-              <input
-                className="input"
-                type="password"
-                value={authPass}
-                onChange={(e) => setAuthPass(e.target.value)}
-                required
-                minLength={6}
-              />
-            </div>
-            <button type="submit" className="btn btn-primary" style={{ width: "100%", marginTop: 4 }} disabled={authBusy}>
-              {isInit ? t(lang, "createAdmin") : authMode === "register" ? t(lang, "signUp") : t(lang, "signIn")}
-            </button>
-          </form>
-
-          {!isInit && canSignup && (
-            <div style={{ marginTop: 14, textAlign: "center" }}>
-              <button
-                className="btn btn-ghost btn-sm"
-                onClick={() => {
-                  setAuthError("");
-                  setAuthMode((m) => (m === "login" ? "register" : "login"));
-                }}
-              >
-                {authMode === "login" ? t(lang, "switchToRegister") : t(lang, "switchToLogin")}
-              </button>
-            </div>
-          )}
+          </div>
         </div>
       </div>
     );
@@ -751,6 +823,7 @@ export const App: React.FC = () => {
           {canCreateProject && <button className="btn btn-xs" onClick={() => setShowNewProject(true)}>+</button>}
         </div>
 
+        <div className="sidebar-projects">
         {projects.map((p) => (
           <button
             key={p.id}
@@ -779,6 +852,7 @@ export const App: React.FC = () => {
             <span className="nav-key">{p.key}</span>
           </button>
         ))}
+        </div>
 
         <div className="sidebar-foot">
           <button
@@ -838,7 +912,7 @@ export const App: React.FC = () => {
               {dashboard && (
                 <div className="stat-grid">
                   <div
-                    className="stat-card"
+                    className={`stat-card stat-compact ${assignedKindTab === "bug" ? "stat-active" : ""}`}
                     style={{ cursor: "pointer" }}
                     onClick={() => {
                       setAssignedKindTab("bug");
@@ -849,8 +923,8 @@ export const App: React.FC = () => {
                     <div className="stat-value" style={{ color: "var(--danger)" }}>{dashboard.counts.open_bugs}</div>
                   </div>
                   <div
-                    className="stat-card"
-                    style={dashboard.counts.pending_verify_bugs > 0 ? { borderColor: "var(--warn)", cursor: "pointer" } : undefined}
+                    className={`stat-card stat-compact ${dashboard.counts.pending_verify_bugs > 0 ? "stat-active" : ""}`}
+                    style={{ cursor: "pointer" }}
                     onClick={() => {
                       document.getElementById("pending-verify-panel")?.scrollIntoView({ behavior: "smooth" });
                     }}
@@ -859,7 +933,7 @@ export const App: React.FC = () => {
                     <div className="stat-value" style={{ color: "var(--warn)" }}>{dashboard.counts.pending_verify_bugs}</div>
                   </div>
                   <div
-                    className="stat-card"
+                    className={`stat-card stat-compact ${assignedKindTab === "task" ? "stat-active" : ""}`}
                     style={{ cursor: "pointer" }}
                     onClick={() => {
                       setAssignedKindTab("task");
@@ -870,7 +944,7 @@ export const App: React.FC = () => {
                     <div className="stat-value" style={{ color: "var(--primary)" }}>{dashboard.counts.open_tasks}</div>
                   </div>
                   <div
-                    className="stat-card"
+                    className={`stat-card stat-compact ${assignedKindTab === "story" ? "stat-active" : ""}`}
                     style={{ cursor: "pointer" }}
                     onClick={() => {
                       setAssignedKindTab("story");
@@ -881,7 +955,7 @@ export const App: React.FC = () => {
                     <div className="stat-value" style={{ color: "var(--purple)" }}>{dashboard.counts.open_stories}</div>
                   </div>
                   <div
-                    className="stat-card"
+                    className={`stat-card stat-compact ${assignedKindTab === "all" ? "stat-active" : ""}`}
                     style={{ cursor: "pointer" }}
                     onClick={() => {
                       setAssignedKindTab("all");
@@ -894,6 +968,8 @@ export const App: React.FC = () => {
                 </div>
               )}
 
+              <div className="dashboard-split">
+              <div className="dashboard-main-col">
               {/* Pending verification bugs for current user */}
               {dashboard && dashboard.pending_verify_bugs.length > 0 && (
                 <div id="pending-verify-panel" className="panel panel-verify">
@@ -948,48 +1024,6 @@ export const App: React.FC = () => {
                   </div>
                 </div>
               )}
-
-              {/* Projects overview */}
-              <div className="panel">
-                <div className="panel-head">
-                  <h2>{t(lang, "projects")} ({projects.length})</h2>
-                </div>
-                {projects.length === 0 ? (
-                  <div className="muted">{canCreateProject ? t(lang, "noProjects") : t(lang, "noProjectsMember")}</div>
-                ) : (
-                  <div className="stat-grid" style={{ marginBottom: 0 }}>
-                    {projects.map((p) => (
-                      <div
-                        key={p.id}
-                        className="stat-card"
-                        style={{ cursor: "pointer" }}
-                        onClick={() => {
-                          itemsReqIdRef.current += 1;
-                          setItems([]);
-                          setItemsLoading(false);
-                          setSelectedIds([]);
-                          setLastClickedIdx(null);
-                          setPage({ type: "project", projectId: p.id });
-                          setTab("sprints");
-                        }}
-                      >
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
-                          <strong>{p.name}</strong>
-                          <span className="nav-key">{p.key}</span>
-                        </div>
-                        <div className="muted" style={{ marginTop: 8, display: "flex", gap: 10, flexWrap: "wrap" }}>
-                          <span>{t(lang, "kind_story")}: {p.open_stories ?? 0}</span>
-                          <span>{t(lang, "kind_task")}: {p.open_tasks ?? 0}</span>
-                          <span>{t(lang, "kind_bug")}: {p.open_bugs ?? 0}</span>
-                        </div>
-                        {p.active_sprint_name && (
-                          <div className="muted" style={{ marginTop: 4 }}>{t(lang, "sprint")}: {p.active_sprint_name}</div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
 
               {/* Assigned to me */}
               {dashboard && (() => {
@@ -1115,6 +1149,50 @@ export const App: React.FC = () => {
                 );
               })()}
 
+              </div>
+              <div className="dashboard-side-col">
+              {/* Projects overview */}
+              <div className="panel">
+                <div className="panel-head">
+                  <h2>{t(lang, "projects")} ({projects.length})</h2>
+                </div>
+                {projects.length === 0 ? (
+                  <div className="empty-state">{canCreateProject ? t(lang, "noProjects") : t(lang, "noProjectsMember")}</div>
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                    {projects.map((p) => (
+                      <div
+                        key={p.id}
+                        className="stat-card"
+                        style={{ cursor: "pointer" }}
+                        onClick={() => {
+                          itemsReqIdRef.current += 1;
+                          setItems([]);
+                          setItemsLoading(false);
+                          setSelectedIds([]);
+                          setLastClickedIdx(null);
+                          setPage({ type: "project", projectId: p.id });
+                          setTab("sprints");
+                        }}
+                      >
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                          <strong>{p.name}</strong>
+                          <span className="nav-key">{p.key}</span>
+                        </div>
+                        <div className="muted" style={{ marginTop: 6, display: "flex", gap: 10, flexWrap: "wrap" }}>
+                          <span>{t(lang, "kind_story")}: {p.open_stories ?? 0}</span>
+                          <span>{t(lang, "kind_task")}: {p.open_tasks ?? 0}</span>
+                          <span>{t(lang, "kind_bug")}: {p.open_bugs ?? 0}</span>
+                        </div>
+                        {p.active_sprint_name && (
+                          <div className="muted" style={{ marginTop: 4 }}>{t(lang, "sprint")}: {p.active_sprint_name}</div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               {/* Recent activity */}
               {dashboard && dashboard.recent_activities.length > 0 && (
                 <div className="panel">
@@ -1137,6 +1215,8 @@ export const App: React.FC = () => {
                   ))}
                 </div>
               )}
+              </div>
+              </div>
             </div>
           </>
         )}
@@ -1227,6 +1307,16 @@ export const App: React.FC = () => {
                 )}
               </div>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                {listKind && !(listKind === "bug" && bugViewMode === "stats") && (
+                  <button
+                    type="button"
+                    className="topbar-cmd"
+                    onClick={() => document.querySelector<HTMLInputElement>(".filter-search")?.focus()}
+                  >
+                    <span>{lang === "zh" ? "筛选 #ID 或标题..." : "Filter #ID or title..."}</span>
+                    <span className="kbd-hint">⌘K</span>
+                  </button>
+                )}
                 {langThemeControls}
                 <NotificationBell
                   lang={lang}
@@ -1355,7 +1445,7 @@ export const App: React.FC = () => {
                     onMoved={() => void refreshCurrent()}
                     onError={setGlobalError}
                   />
-                  {itemsLoading && (
+                  {itemsLoading && items.length > 0 && (
                     <div className="loading-mask" role="status" aria-live="polite">
                       <span className="loading-spinner" />
                       <span>{t(lang, "loading")}</span>
@@ -1604,6 +1694,9 @@ export const App: React.FC = () => {
                               <input
                                 type="checkbox"
                                 className="row-check"
+                                ref={(el) => {
+                                  if (el) el.indeterminate = selectedIds.length > 0 && selectedIds.length < items.length;
+                                }}
                                 checked={items.length > 0 && selectedIds.length === items.length}
                                 onChange={(e) => {
                                   if (e.target.checked) setSelectedIds(items.map((it) => it.id));
@@ -1626,14 +1719,42 @@ export const App: React.FC = () => {
                       </thead>
                       <tbody>
                         {items.length === 0 ? (
-                          !itemsLoading && (
+                          itemsLoading ? (
+                            [0, 1, 2, 3].map((sk) => (
+                              <tr key={`sk-${sk}`}>
+                                <td colSpan={(listKind === "bug" ? 9 : 7) + (canEditProject ? 1 : 0)} style={{ padding: 0 }}>
+                                  <div className="skeleton-row">
+                                    <div className="skeleton-bar" style={{ width: 58 }} />
+                                    <div className="skeleton-bar" style={{ width: `${38 + sk * 8}%` }} />
+                                    <div className="skeleton-bar" style={{ width: 64, marginLeft: "auto" }} />
+                                  </div>
+                                </td>
+                              </tr>
+                            ))
+                          ) : (
                           <tr>
-                            <td
-                              colSpan={(listKind === "bug" ? 9 : 7) + (canEditProject ? 1 : 0)}
-                              className="muted"
-                              style={{ textAlign: "center", padding: 24 }}
-                            >
-                              {t(lang, "noItems")}
+                            <td colSpan={(listKind === "bug" ? 9 : 7) + (canEditProject ? 1 : 0)}>
+                              <div className="empty-state">
+                                <span>{t(lang, "noItems")}</span>
+                                {(searchQ || statusFilter !== "open" || priorityFilter || sprintFilter || moduleFilter || labelFilter || assigneeFilter || reporterFilter) && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-xs"
+                                    onClick={() => {
+                                      setSearchQ("");
+                                      setStatusFilter("open");
+                                      setPriorityFilter("");
+                                      setSprintFilter("");
+                                      setModuleFilter("");
+                                      setLabelFilter("");
+                                      setAssigneeFilter("");
+                                      setReporterFilter("");
+                                    }}
+                                  >
+                                    {lang === "zh" ? "重置筛选条件" : "Reset filters"}
+                                  </button>
+                                )}
+                              </div>
                             </td>
                           </tr>
                           )
@@ -1721,7 +1842,7 @@ export const App: React.FC = () => {
                       </tbody>
                     </table>
                   </div>
-                  {itemsLoading && (
+                  {itemsLoading && items.length > 0 && (
                     <div className="loading-mask" role="status" aria-live="polite">
                       <span className="loading-spinner" />
                       <span>{t(lang, "loading")}</span>

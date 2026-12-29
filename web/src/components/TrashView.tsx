@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { apiFetch, formatTime } from "../api";
 import { t, tDynamic } from "../i18n";
+import { ConfirmDialog } from "./ConfirmDialog";
 import type {
   Lang,
   ProjectSummary,
@@ -43,6 +44,7 @@ export const TrashView: React.FC<Props> = ({
   const [projectFilter, setProjectFilter] = useState("");
   const [items, setItems] = useState<TrashedWorkItem[]>([]);
   const [sprints, setSprints] = useState<TrashedSprint[]>([]);
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; msg: string } | null>(null);
   const [cases, setCases] = useState<TrashedTestCase[]>([]);
   const [submissions, setSubmissions] = useState<TrashedTestSubmission[]>([]);
   const [trashedProjects, setTrashedProjects] = useState<TrashedProject[]>([]);
@@ -149,8 +151,14 @@ export const TrashView: React.FC<Props> = ({
     }
   }
 
-  async function deleteForever(id: string, confirmMsg: string) {
-    if (!confirm(confirmMsg)) return;
+  function deleteForever(id: string, confirmMsg: string) {
+    setPendingDelete({ id, msg: confirmMsg });
+  }
+
+  async function confirmDeleteForever() {
+    if (!pendingDelete) return;
+    const { id } = pendingDelete;
+    setPendingDelete(null);
     setBusyId(id);
     setError("");
     try {
@@ -479,6 +487,16 @@ export const TrashView: React.FC<Props> = ({
           </table>
         )}
       </div>
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        title={t(lang, "permanentDelete")}
+        message={pendingDelete?.msg ?? ""}
+        confirmLabel={t(lang, "permanentDelete")}
+        cancelLabel={t(lang, "cancel")}
+        danger
+        onConfirm={() => void confirmDeleteForever()}
+        onCancel={() => setPendingDelete(null)}
+      />
     </div>
   );
 };

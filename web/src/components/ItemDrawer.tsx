@@ -19,6 +19,7 @@ import {
   type WorkItemDetail,
 } from "../types";
 import { LabelPicker } from "./LabelPicker";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { MentionTextarea } from "./MentionTextarea";
 import { ParentPicker } from "./ParentPicker";
 import { SprintPicker } from "./SprintPicker";
@@ -79,6 +80,12 @@ export const ItemDrawer: React.FC<Props> = ({
   const [actionBusy, setActionBusy] = useState(false);
   const [newCaseTitle, setNewCaseTitle] = useState("");
   const [addingCase, setAddingCase] = useState(false);
+  const [confirmState, setConfirmState] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    onConfirm: () => void | Promise<void>;
+  } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const canEdit = projectRole !== "viewer" || me.role === "admin";
@@ -267,7 +274,7 @@ export const ItemDrawer: React.FC<Props> = ({
     setEditing(false);
   }
 
-  async function handleDeleteItem() {
+  function handleDeleteItem() {
     if (!detail) return;
     const childCount = detail.children.length;
     const msg =
@@ -276,15 +283,23 @@ export const ItemDrawer: React.FC<Props> = ({
             .replace("{count}", String(childCount))
             .replace("{days}", String(trashRetentionDays))
         : t(lang, "confirmMoveToTrash").replace("{days}", String(trashRetentionDays));
-    if (!confirm(msg)) return;
-    try {
-      await apiFetch(`/api/items/${detail.item.id}`, { method: "DELETE" });
-      onToast(t(lang, "itemTrashedToast"));
-      onChanged();
-      onClose();
-    } catch (err: any) {
-      setError(err?.message ?? "Delete failed");
-    }
+    const id = detail.item.id;
+    setConfirmState({
+      title: t(lang, "delete"),
+      message: msg,
+      confirmLabel: t(lang, "delete"),
+      onConfirm: async () => {
+        setConfirmState(null);
+        try {
+          await apiFetch(`/api/items/${id}`, { method: "DELETE" });
+          onToast(t(lang, "itemTrashedToast"));
+          onChanged();
+          onClose();
+        } catch (err: any) {
+          setError(err?.message ?? "Delete failed");
+        }
+      },
+    });
   }
 
   async function handleFileUpload(files: FileList | null) {
@@ -349,38 +364,59 @@ export const ItemDrawer: React.FC<Props> = ({
     }
   }
 
-  async function removeComment(commentId: string) {
-    if (!confirm(t(lang, "confirmDelete"))) return;
-    try {
-      await apiFetch(`/api/comments/${commentId}`, { method: "DELETE" });
-      await load();
-      onChanged();
-    } catch (err: any) {
-      setError(err?.message ?? "Failed");
-    }
+  function removeComment(commentId: string) {
+    setConfirmState({
+      title: t(lang, "delete"),
+      message: t(lang, "confirmDelete"),
+      confirmLabel: t(lang, "delete"),
+      onConfirm: async () => {
+        setConfirmState(null);
+        try {
+          await apiFetch(`/api/comments/${commentId}`, { method: "DELETE" });
+          await load();
+          onChanged();
+        } catch (err: any) {
+          setError(err?.message ?? "Failed");
+        }
+      },
+    });
   }
 
-  async function removeAttachment(attId: string) {
-    if (!confirm(t(lang, "confirmDelete"))) return;
-    try {
-      await apiFetch(`/api/attachments/${attId}`, { method: "DELETE" });
-      await load();
-      onChanged();
-    } catch (err: any) {
-      setError(err?.message ?? "Failed");
-    }
+  function removeAttachment(attId: string) {
+    setConfirmState({
+      title: t(lang, "delete"),
+      message: t(lang, "confirmDelete"),
+      confirmLabel: t(lang, "delete"),
+      onConfirm: async () => {
+        setConfirmState(null);
+        try {
+          await apiFetch(`/api/attachments/${attId}`, { method: "DELETE" });
+          await load();
+          onChanged();
+        } catch (err: any) {
+          setError(err?.message ?? "Failed");
+        }
+      },
+    });
   }
 
-  async function removeWorkLog(logId: string) {
-    if (!confirm(t(lang, "confirmDelete"))) return;
-    setError("");
-    try {
-      await apiFetch(`/api/work-logs/${logId}`, { method: "DELETE" });
-      await load();
-      onChanged();
-    } catch (err: any) {
-      setError(err?.message ?? "Failed");
-    }
+  function removeWorkLog(logId: string) {
+    setConfirmState({
+      title: t(lang, "delete"),
+      message: t(lang, "confirmDelete"),
+      confirmLabel: t(lang, "delete"),
+      onConfirm: async () => {
+        setConfirmState(null);
+        setError("");
+        try {
+          await apiFetch(`/api/work-logs/${logId}`, { method: "DELETE" });
+          await load();
+          onChanged();
+        } catch (err: any) {
+          setError(err?.message ?? "Failed");
+        }
+      },
+    });
   }
 
   async function quickAddStoryCase(e: React.FormEvent) {
@@ -1290,6 +1326,16 @@ export const ItemDrawer: React.FC<Props> = ({
         </div>
       </div>
     )}
+    <ConfirmDialog
+      open={Boolean(confirmState)}
+      title={confirmState?.title ?? ""}
+      message={confirmState?.message ?? ""}
+      confirmLabel={confirmState?.confirmLabel ?? t(lang, "delete")}
+      cancelLabel={t(lang, "cancel")}
+      danger
+      onConfirm={() => confirmState?.onConfirm()}
+      onCancel={() => setConfirmState(null)}
+    />
     </>
   );
 };
