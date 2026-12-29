@@ -986,6 +986,45 @@ a:hover { text-decoration: underline; }
   border-radius: 12px;
   overflow-x: auto;
 }
+.loading-container {
+  position: relative;
+  border-radius: 12px;
+}
+.loading-container.is-loading,
+.loading-container.is-loading .table-wrap {
+  min-height: 220px;
+}
+.loading-mask {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: color-mix(in srgb, var(--surface) 76%, transparent);
+  backdrop-filter: blur(2px);
+  border-radius: 12px;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: wait;
+}
+.loading-container .table-wrap + .loading-mask {
+  inset: 1px;
+  border-radius: 11px;
+}
+.loading-spinner {
+  width: 24px;
+  height: 24px;
+  border: 2.5px solid var(--border);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: litelane-spin 0.7s linear infinite;
+}
+@keyframes litelane-spin {
+  to { transform: rotate(360deg); }
+}
 .table {
   width: 100%;
   border-collapse: collapse;

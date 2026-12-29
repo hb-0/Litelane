@@ -271,6 +271,7 @@ const DICT = {
   updatedAt: { zh: "更新时间", en: "Updated" },
   markdownHint: { zh: "支持 Markdown、@提及成员，可直接 Ctrl+V 粘贴截图上传", en: "Markdown & @mentions supported — paste screenshots with Ctrl+V" },
   uploading: { zh: "正在上传附件...", en: "Uploading..." },
+  loading: { zh: "加载中...", en: "Loading..." },
   edit: { zh: "编辑", en: "Edit" },
   preview: { zh: "预览", en: "Preview" },
   save: { zh: "保存", en: "Save" },

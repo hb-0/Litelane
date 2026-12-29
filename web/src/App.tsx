@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch, formatTime } from "./api";
 import { AdminStorageView } from "./components/AdminStorageView";
 import { AdminUsersView } from "./components/AdminUsersView";
@@ -102,6 +102,8 @@ export const App: React.FC = () => {
   const [modules, setModules] = useState<ProjectModule[]>([]);
   const [labels, setLabels] = useState<ProjectLabel[]>([]);
   const [items, setItems] = useState<WorkItem[]>([]);
+  const [itemsLoading, setItemsLoading] = useState(false);
+  const itemsReqIdRef = useRef(0);
 
   // Filters
   const [searchQ, setSearchQ] = useState("");
@@ -259,15 +261,31 @@ export const App: React.FC = () => {
   );
 
   const loadProjectItems = useCallback(
-    async (projectId: string, currentTab: ProjectTab) => {
-      if (currentTab === "sprints" || currentTab === "tests") return;
+    async (projectId: string, currentTab: ProjectTab, options?: { silent?: boolean }) => {
+      if (currentTab === "sprints" || currentTab === "tests") {
+        itemsReqIdRef.current += 1;
+        setItemsLoading(false);
+        return;
+      }
+      const reqId = ++itemsReqIdRef.current;
+      if (!options?.silent) setItemsLoading(true);
       const params = buildListParams(currentTab);
       params.set("limit", "200");
 
-      const res = await apiFetch<{ items: WorkItem[] }>(`/api/projects/${projectId}/items?${params.toString()}`);
-      setItems(res.items);
-      setSelectedIds([]);
-      setLastClickedIdx(null);
+      try {
+        const res = await apiFetch<{ items: WorkItem[] }>(`/api/projects/${projectId}/items?${params.toString()}`);
+        if (reqId !== itemsReqIdRef.current) return;
+        setItems(res.items);
+        setSelectedIds([]);
+        setLastClickedIdx(null);
+      } catch (err) {
+        if (reqId !== itemsReqIdRef.current) return;
+        throw err;
+      } finally {
+        if (reqId === itemsReqIdRef.current) {
+          setItemsLoading(false);
+        }
+      }
     },
     [buildListParams],
   );
@@ -440,7 +458,7 @@ export const App: React.FC = () => {
       await Promise.all([
         loadDashboard(),
         loadProjectContext(page.projectId),
-        loadProjectItems(page.projectId, tab),
+        loadProjectItems(page.projectId, tab, { silent: true }),
       ]);
     }
   }
@@ -738,6 +756,12 @@ export const App: React.FC = () => {
             key={p.id}
             className={`nav-item ${page.type === "project" && page.projectId === p.id ? "active" : ""}`}
             onClick={() => {
+              if (page.type !== "project" || page.projectId !== p.id) {
+                itemsReqIdRef.current += 1;
+                setItems([]);
+                setItemsLoading(false);
+                setLastClickedIdx(null);
+              }
               setPage({ type: "project", projectId: p.id });
               setTab("sprints");
               setSprintFilter("");
@@ -940,6 +964,11 @@ export const App: React.FC = () => {
                         className="stat-card"
                         style={{ cursor: "pointer" }}
                         onClick={() => {
+                          itemsReqIdRef.current += 1;
+                          setItems([]);
+                          setItemsLoading(false);
+                          setSelectedIds([]);
+                          setLastClickedIdx(null);
                           setPage({ type: "project", projectId: p.id });
                           setTab("sprints");
                         }}
@@ -1238,8 +1267,19 @@ export const App: React.FC = () => {
                   key={tb}
                   className={`tab ${tab === tb ? "active" : ""}`}
                   onClick={() => {
+                    if (tb === tab) return;
+                    itemsReqIdRef.current += 1;
+                    const needsItems = tb !== "sprints" && tb !== "tests";
                     setTab(tb);
                     setReporterFilter("");
+                    if (needsItems) {
+                      setItems([]);
+                      setSelectedIds([]);
+                      setLastClickedIdx(null);
+                      setItemsLoading(true);
+                    } else {
+                      setItemsLoading(false);
+                    }
                     if (tb !== "kanban" && tb !== "sprints" && tb !== "tests") setStatusFilter("open");
                   }}
                 >
@@ -1261,6 +1301,11 @@ export const App: React.FC = () => {
                   trashRetentionDays={status?.trash_retention_days ?? 30}
                   onRefresh={() => void refreshCurrent()}
                   onOpenBoard={(spId) => {
+                    itemsReqIdRef.current += 1;
+                    setItems([]);
+                    setSelectedIds([]);
+                    setLastClickedIdx(null);
+                    setItemsLoading(true);
                     setSprintFilter(spId);
                     setTab("kanban");
                   }}
@@ -1297,18 +1342,26 @@ export const App: React.FC = () => {
               )}
 
               {tab === "kanban" && (
-                <KanbanView
-                  lang={lang}
-                  items={items}
-                  sprints={sprints}
-                  members={members}
-                  sprintFilter={sprintFilter}
-                  onSprintFilterChange={setSprintFilter}
-                  canEdit={canEditProject}
-                  onSelectItem={(id) => setActiveItemId(id)}
-                  onMoved={() => void refreshCurrent()}
-                  onError={setGlobalError}
-                />
+                <div className={`loading-container ${itemsLoading ? "is-loading" : ""}`} aria-busy={itemsLoading}>
+                  <KanbanView
+                    lang={lang}
+                    items={items}
+                    sprints={sprints}
+                    members={members}
+                    sprintFilter={sprintFilter}
+                    onSprintFilterChange={setSprintFilter}
+                    canEdit={canEditProject}
+                    onSelectItem={(id) => setActiveItemId(id)}
+                    onMoved={() => void refreshCurrent()}
+                    onError={setGlobalError}
+                  />
+                  {itemsLoading && (
+                    <div className="loading-mask" role="status" aria-live="polite">
+                      <span className="loading-spinner" />
+                      <span>{t(lang, "loading")}</span>
+                    </div>
+                  )}
+                </div>
               )}
 
               {listKind && (() => {
@@ -1502,12 +1555,18 @@ export const App: React.FC = () => {
                       sprintFilter={sprintFilter}
                       refreshKey={statsRefreshKey}
                       onFilterByAssignee={(uid) => {
+                        if (assigneeFilter !== uid || reporterFilter !== "" || statusFilter !== "open") {
+                          setItemsLoading(true);
+                        }
                         setAssigneeFilter(uid);
                         setReporterFilter("");
                         setStatusFilter("open");
                         setBugViewMode("list");
                       }}
                       onFilterByReporter={(uid) => {
+                        if (reporterFilter !== uid || assigneeFilter !== "" || statusFilter !== "") {
+                          setItemsLoading(true);
+                        }
                         setReporterFilter(uid);
                         setAssigneeFilter("");
                         setStatusFilter("");
@@ -1515,18 +1574,27 @@ export const App: React.FC = () => {
                       }}
                     />
                   ) : (listKind === "story" || listKind === "task") && listViewMode === "gantt" ? (
-                    <GanttView
-                      lang={lang}
-                      items={items}
-                      sprints={sprints}
-                      sprintFilter={sprintFilter}
-                      canEdit={canEditProject}
-                      onSelectItem={(id) => setActiveItemId(id)}
-                      onUpdated={() => void refreshCurrent()}
-                      onError={setGlobalError}
-                      onToast={showToast}
-                    />
+                    <div className={`loading-container ${itemsLoading ? "is-loading" : ""}`} aria-busy={itemsLoading}>
+                      <GanttView
+                        lang={lang}
+                        items={items}
+                        sprints={sprints}
+                        sprintFilter={sprintFilter}
+                        canEdit={canEditProject}
+                        onSelectItem={(id) => setActiveItemId(id)}
+                        onUpdated={() => void refreshCurrent()}
+                        onError={setGlobalError}
+                        onToast={showToast}
+                      />
+                      {itemsLoading && (
+                        <div className="loading-mask" role="status" aria-live="polite">
+                          <span className="loading-spinner" />
+                          <span>{t(lang, "loading")}</span>
+                        </div>
+                      )}
+                    </div>
                   ) : (
+                  <div className={`loading-container ${itemsLoading ? "is-loading" : ""}`} aria-busy={itemsLoading}>
                   <div className="table-wrap">
                     <table className="table">
                       <thead>
@@ -1558,6 +1626,7 @@ export const App: React.FC = () => {
                       </thead>
                       <tbody>
                         {items.length === 0 ? (
+                          !itemsLoading && (
                           <tr>
                             <td
                               colSpan={(listKind === "bug" ? 9 : 7) + (canEditProject ? 1 : 0)}
@@ -1567,6 +1636,7 @@ export const App: React.FC = () => {
                               {t(lang, "noItems")}
                             </td>
                           </tr>
+                          )
                         ) : (
                           items.map((it, idx) => {
                             const isSelected = selectedIds.includes(it.id);
@@ -1650,6 +1720,13 @@ export const App: React.FC = () => {
                         )}
                       </tbody>
                     </table>
+                  </div>
+                  {itemsLoading && (
+                    <div className="loading-mask" role="status" aria-live="polite">
+                      <span className="loading-spinner" />
+                      <span>{t(lang, "loading")}</span>
+                    </div>
+                  )}
                   </div>
                   )}
 
