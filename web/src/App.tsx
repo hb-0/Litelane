@@ -42,6 +42,7 @@ type NavPage =
   | { type: "project"; projectId: string };
 type SettingsTab = "users" | "storage" | "webhooks";
 type ProjectTab = "sprints" | "stories" | "tasks" | "bugs" | "kanban" | "tests";
+type AssignedKindTab = "all" | ItemKind | "bug_fix" | "bug_verify";
 
 function statusBadgeClass(status: string): string {
   if (status === "in_progress") return "badge-progress";
@@ -88,7 +89,7 @@ export const App: React.FC = () => {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [unreadNotifs, setUnreadNotifs] = useState(0);
-  const [assignedKindTab, setAssignedKindTab] = useState<"all" | ItemKind>("all");
+  const [assignedKindTab, setAssignedKindTab] = useState<AssignedKindTab>("all");
   const [activeStatCard, setActiveStatCard] = useState<"fix" | "verify" | "task" | "story" | "all">("all");
   const [reportedKindTab, setReportedKindTab] = useState<"all" | ItemKind>("all");
 
@@ -967,26 +968,16 @@ export const App: React.FC = () => {
               {dashboard && (
                 <div className="stat-grid">
                   <div
-                    className={`stat-card stat-compact ${activeStatCard === "fix" ? "stat-active" : dashboard.counts.open_bugs > 0 ? "stat-danger" : ""}`}
+                    className={`stat-card stat-compact ${activeStatCard === "story" ? "stat-active" : ""}`}
                     style={{ cursor: "pointer" }}
                     onClick={() => {
-                      setActiveStatCard("fix");
-                      document.getElementById("pending-fix-panel")?.scrollIntoView({ behavior: "smooth" });
+                      setActiveStatCard("story");
+                      setAssignedKindTab("story");
+                      document.getElementById("assigned-to-me-panel")?.scrollIntoView({ behavior: "smooth" });
                     }}
                   >
-                    <div className="stat-label">{t(lang, "myOpenBugs")}</div>
-                    <div className="stat-value" style={{ color: "var(--danger)" }}>{dashboard.counts.open_bugs}</div>
-                  </div>
-                  <div
-                    className={`stat-card stat-compact ${activeStatCard === "verify" ? "stat-active" : dashboard.counts.pending_verify_bugs > 0 ? "stat-warn" : ""}`}
-                    style={{ cursor: "pointer" }}
-                    onClick={() => {
-                      setActiveStatCard("verify");
-                      document.getElementById("pending-verify-panel")?.scrollIntoView({ behavior: "smooth" });
-                    }}
-                  >
-                    <div className="stat-label">{t(lang, "myPendingVerifyBugs")}</div>
-                    <div className="stat-value" style={{ color: "var(--warn)" }}>{dashboard.counts.pending_verify_bugs}</div>
+                    <div className="stat-label">{t(lang, "myOpenStories")}</div>
+                    <div className="stat-value" style={{ color: "var(--purple)" }}>{dashboard.counts.open_stories}</div>
                   </div>
                   <div
                     className={`stat-card stat-compact ${activeStatCard === "task" ? "stat-active" : ""}`}
@@ -1001,16 +992,28 @@ export const App: React.FC = () => {
                     <div className="stat-value" style={{ color: "var(--primary)" }}>{dashboard.counts.open_tasks}</div>
                   </div>
                   <div
-                    className={`stat-card stat-compact ${activeStatCard === "story" ? "stat-active" : ""}`}
+                    className={`stat-card stat-compact ${activeStatCard === "fix" ? "stat-active" : dashboard.counts.open_bugs > 0 ? "stat-danger" : ""}`}
                     style={{ cursor: "pointer" }}
                     onClick={() => {
-                      setActiveStatCard("story");
-                      setAssignedKindTab("story");
+                      setActiveStatCard("fix");
+                      setAssignedKindTab("bug_fix");
                       document.getElementById("assigned-to-me-panel")?.scrollIntoView({ behavior: "smooth" });
                     }}
                   >
-                    <div className="stat-label">{t(lang, "myOpenStories")}</div>
-                    <div className="stat-value" style={{ color: "var(--purple)" }}>{dashboard.counts.open_stories}</div>
+                    <div className="stat-label">{t(lang, "myOpenBugs")}</div>
+                    <div className="stat-value" style={{ color: "var(--danger)" }}>{dashboard.counts.open_bugs}</div>
+                  </div>
+                  <div
+                    className={`stat-card stat-compact ${activeStatCard === "verify" ? "stat-active" : dashboard.counts.pending_verify_bugs > 0 ? "stat-warn" : ""}`}
+                    style={{ cursor: "pointer" }}
+                    onClick={() => {
+                      setActiveStatCard("verify");
+                      setAssignedKindTab("bug_verify");
+                      document.getElementById("assigned-to-me-panel")?.scrollIntoView({ behavior: "smooth" });
+                    }}
+                  >
+                    <div className="stat-label">{t(lang, "myPendingVerifyBugs")}</div>
+                    <div className="stat-value" style={{ color: "var(--warn)" }}>{dashboard.counts.pending_verify_bugs}</div>
                   </div>
                   <div
                     className={`stat-card stat-compact ${activeStatCard === "all" ? "stat-active" : ""}`}
@@ -1029,123 +1032,43 @@ export const App: React.FC = () => {
 
               <div className="dashboard-split">
               <div className="dashboard-main-col">
-              {/* Pending fix bugs for current user */}
-              {dashboard && (() => {
-                const pendingFixBugs = dashboard.assigned_to_me.filter(
-                  (it) => it.kind === "bug" && (it.status === "active" || it.status === "in_progress"),
-                );
-                if (pendingFixBugs.length === 0) return null;
-                return (
-                  <div id="pending-fix-panel" className="panel panel-danger">
-                    <div className="panel-head">
-                      <h2 style={{ color: "var(--danger)" }}>
-                        {lang === "zh" ? "待我修复的缺陷" : "Bugs to Fix"} ({pendingFixBugs.length})
-                      </h2>
-                    </div>
-                    <div className="table-wrap">
-                      <table className="table">
-                        <thead>
-                          <tr>
-                            <th>#</th>
-                            <th>{t(lang, "title")}</th>
-                            <th>{t(lang, "priority")}</th>
-                            <th>{t(lang, "status")}</th>
-                            <th>{t(lang, "updatedAt")}</th>
-                            <th>{t(lang, "actions")}</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {pendingFixBugs.map((it) => (
-                            <tr key={it.id} className="clickable" onClick={() => void openItemFromAnywhere(it)}>
-                              <td className="item-code">{it.project_key}-{it.seq}</td>
-                              <td className="item-title-cell">{it.title}</td>
-                              <td><span className={`badge badge-${it.priority}`}>{it.priority.toUpperCase()}</span></td>
-                              <td><span className={`badge ${statusBadgeClass(it.status)}`}>{tDynamic(lang, "status", it.status)}</span></td>
-                              <td className="muted">{formatTime(it.updated_at, lang)}</td>
-                              <td onClick={(e) => e.stopPropagation()} style={{ whiteSpace: "nowrap" }}>
-                                <button className="btn btn-xs" onClick={() => void openItemFromAnywhere(it)}>
-                                  {lang === "zh" ? "去处理" : "Open"}
-                                </button>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {/* Pending verification bugs for current user */}
-              {dashboard && dashboard.pending_verify_bugs.length > 0 && (
-                <div id="pending-verify-panel" className="panel panel-verify">
-                  <div className="panel-head">
-                    <h2 style={{ color: "var(--warn)" }}>
-                      {t(lang, "pendingVerifyList")} ({dashboard.pending_verify_bugs.length})
-                    </h2>
-                  </div>
-                  <div className="table-wrap">
-                    <table className="table">
-                      <thead>
-                        <tr>
-                          <th>#</th>
-                          <th>{t(lang, "title")}</th>
-                          <th>{t(lang, "resolution")}</th>
-                          <th>{t(lang, "reporter")}</th>
-                          <th>{t(lang, "updatedAt")}</th>
-                          <th>{t(lang, "actions")}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {dashboard.pending_verify_bugs.map((it) => (
-                          <tr key={it.id} className="clickable" onClick={() => void openItemFromAnywhere(it)}>
-                            <td className="item-code">{it.project_key}-{it.seq}</td>
-                            <td className="item-title-cell">{it.title}</td>
-                            <td>
-                              <span className="badge badge-review">
-                                {tDynamic(lang, "resolution", it.resolution ?? "fixed")}
-                              </span>
-                            </td>
-                            <td>{it.reporter_name || it.reporter_username}</td>
-                            <td className="muted">{formatTime(it.updated_at, lang)}</td>
-                            <td onClick={(e) => e.stopPropagation()} style={{ whiteSpace: "nowrap" }}>
-                              <div style={{ display: "flex", gap: 6 }}>
-                                <button className="btn btn-xs" onClick={() => void openItemFromAnywhere(it)}>
-                                  {t(lang, "goVerify")}
-                                </button>
-                                {((it.assignee_id ?? it.reporter_id) === me.id ||
-                                  me.role === "admin" ||
-                                  projects.find((p) => p.id === it.project_id)?.my_role === "owner") &&
-                                  (me.role === "admin" || projects.find((p) => p.id === it.project_id)?.my_role !== "viewer") && (
-                                  <button className="btn btn-xs btn-primary" onClick={() => void quickVerifyClose(it)}>
-                                    {t(lang, "verifyClose")}
-                                  </button>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-
               {/* Assigned to me */}
               {dashboard && (() => {
                 const allAssigned = dashboard.assigned_to_me;
+                const verifyBugs = dashboard.pending_verify_bugs;
+                const assignedIds = new Set(allAssigned.map((x) => x.id));
+                const mergedAssigned = [...allAssigned, ...verifyBugs.filter((x) => !assignedIds.has(x.id))];
+                const fixBugs = allAssigned.filter(
+                  (it) => it.kind === "bug" && (it.status === "active" || it.status === "in_progress"),
+                );
                 const filteredAssigned =
-                  assignedKindTab === "all" ? allAssigned : allAssigned.filter((it) => it.kind === assignedKindTab);
-                const kindTabs: { key: "all" | ItemKind; label: string; count: number }[] = [
-                  { key: "all", label: t(lang, "all"), count: allAssigned.length },
+                  assignedKindTab === "all"
+                    ? mergedAssigned
+                    : assignedKindTab === "bug_fix"
+                      ? fixBugs
+                      : assignedKindTab === "bug_verify"
+                        ? verifyBugs
+                        : allAssigned.filter((it) => it.kind === assignedKindTab);
+                const isVerifyTab = assignedKindTab === "bug_verify";
+                const kindTabs: { key: AssignedKindTab; label: string; count: number }[] = [
+                  { key: "all", label: t(lang, "all"), count: mergedAssigned.length },
                   { key: "story", label: t(lang, "stories"), count: allAssigned.filter((x) => x.kind === "story").length },
                   { key: "task", label: t(lang, "tasks"), count: allAssigned.filter((x) => x.kind === "task").length },
-                  { key: "bug", label: t(lang, "bugs"), count: allAssigned.filter((x) => x.kind === "bug").length },
+                  { key: "bug_fix", label: t(lang, "bugFixTab"), count: fixBugs.length },
+                  { key: "bug_verify", label: t(lang, "bugVerifyTab"), count: verifyBugs.length },
                 ];
+                const statForTab: Record<AssignedKindTab, typeof activeStatCard> = {
+                  all: "all",
+                  story: "story",
+                  task: "task",
+                  bug_fix: "fix",
+                  bug_verify: "verify",
+                  bug: "fix",
+                };
                 return (
                   <div id="assigned-to-me-panel" className="panel">
                     <div className="panel-head" style={{ flexWrap: "wrap" }}>
-                      <h2>{t(lang, "assignedToMe")} ({allAssigned.length})</h2>
+                      <h2>{t(lang, "assignedToMe")} ({mergedAssigned.length})</h2>
                       <div className="pill-tabs">
                         {kindTabs.map((kt) => (
                           <button
@@ -1154,11 +1077,7 @@ export const App: React.FC = () => {
                             className={`pill-tab ${assignedKindTab === kt.key ? "active" : ""}`}
                             onClick={() => {
                               setAssignedKindTab(kt.key);
-                              if (kt.key === "all" || kt.key === "story" || kt.key === "task") {
-                                setActiveStatCard(kt.key);
-                              } else {
-                                setActiveStatCard("fix");
-                              }
+                              setActiveStatCard(statForTab[kt.key]);
                             }}
                           >
                             {kt.label} ({kt.count})
@@ -1176,9 +1095,11 @@ export const App: React.FC = () => {
                               <th>#</th>
                               <th>{t(lang, "type")}</th>
                               <th>{t(lang, "title")}</th>
+                              {isVerifyTab && <th>{t(lang, "resolution")}</th>}
                               <th>{t(lang, "priority")}</th>
                               <th>{t(lang, "status")}</th>
                               <th>{t(lang, "updatedAt")}</th>
+                              {isVerifyTab && <th>{t(lang, "actions")}</th>}
                             </tr>
                           </thead>
                           <tbody>
@@ -1187,9 +1108,33 @@ export const App: React.FC = () => {
                                 <td className="item-code">{it.project_key}-{it.seq}</td>
                                 <td><span className={`badge badge-${it.kind}`}>{tDynamic(lang, "kind", it.kind)}</span></td>
                                 <td className="item-title-cell">{it.title}</td>
+                                {isVerifyTab && (
+                                  <td>
+                                    <span className="badge badge-review">
+                                      {tDynamic(lang, "resolution", it.resolution ?? "fixed")}
+                                    </span>
+                                  </td>
+                                )}
                                 <td><span className={`badge badge-${it.priority}`}>{it.priority.toUpperCase()}</span></td>
                                 <td><span className={`badge ${statusBadgeClass(it.status)}`}>{tDynamic(lang, "status", it.status)}</span></td>
                                 <td className="muted">{formatTime(it.updated_at, lang)}</td>
+                                {isVerifyTab && (
+                                  <td onClick={(e) => e.stopPropagation()} style={{ whiteSpace: "nowrap" }}>
+                                    <div style={{ display: "flex", gap: 6 }}>
+                                      <button className="btn btn-xs" onClick={() => void openItemFromAnywhere(it)}>
+                                        {t(lang, "goVerify")}
+                                      </button>
+                                      {((it.assignee_id ?? it.reporter_id) === me.id ||
+                                        me.role === "admin" ||
+                                        projects.find((p) => p.id === it.project_id)?.my_role === "owner") &&
+                                        (me.role === "admin" || projects.find((p) => p.id === it.project_id)?.my_role !== "viewer") && (
+                                        <button className="btn btn-xs btn-primary" onClick={() => void quickVerifyClose(it)}>
+                                          {t(lang, "verifyClose")}
+                                        </button>
+                                      )}
+                                    </div>
+                                  </td>
+                                )}
                               </tr>
                             ))}
                           </tbody>
